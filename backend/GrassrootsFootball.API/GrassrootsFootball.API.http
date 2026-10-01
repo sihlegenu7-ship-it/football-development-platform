@@ -1,0 +1,11 @@
+@GrassrootsFootball.API_HostAddress = https://localhost:5001
+
+GET {{GrassrootsFootball.API_HostAddress}}/
+Accept: application/json
+
+###
+
+GET {{GrassrootsFootball.API_HostAddress}}/health
+Accept: application/json
+
+###
