@@ -32,4 +32,6 @@ public class Team
             CoachId = value?.Id;
         }
     }
+
+    public ICollection<Player> Players { get; set; } = new List<Player>();
 }
