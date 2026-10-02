@@ -23,4 +23,7 @@ public class Coach
     }
 
     public ICollection<Team> Teams { get; set; } = new List<Team>();
+    public ICollection<PlayerAssessment> Assessments { get; set; } = new List<PlayerAssessment>();
+    public ICollection<DevelopmentGoal> DevelopmentGoals { get; set; } = new List<DevelopmentGoal>();
+    public ICollection<DevelopmentReport> DevelopmentReports { get; set; } = new List<DevelopmentReport>();
 }
