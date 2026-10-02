@@ -34,4 +34,6 @@ public class Player
             TeamId = value?.Id;
         }
     }
+
+    public ICollection<AttendanceRecord> AttendanceRecords { get; set; } = new List<AttendanceRecord>();
 }
