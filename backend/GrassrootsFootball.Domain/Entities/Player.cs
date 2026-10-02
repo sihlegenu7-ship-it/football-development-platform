@@ -34,4 +34,6 @@ public class Player
             TeamId = value?.Id;
         }
     }
+
+    public ICollection<PlayerMatchStatistic> MatchStatistics { get; set; } = new List<PlayerMatchStatistic>();
 }
