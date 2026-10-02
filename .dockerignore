@@ -1,0 +1,47 @@
+# Git and editor metadata
+.git
+.gitignore
+.vscode
+.idea
+
+# Node / Nuxt
+frontend/node_modules
+frontend/.nuxt
+frontend/.output
+frontend/.nitro
+frontend/.vite
+frontend/*.tsbuildinfo
+
+# .NET build artifacts
+**/bin/
+**/obj/
+**/out/
+**/*.user
+**/*.suo
+**/*.pdb
+**/*.log
+**/*.trx
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/secrets.json
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Test / coverage outputs
+TestResults/
+coverage/
+coverage*.xml
+artifacts/
+
+# Documentation and workspace-only files
+README.md
+# keep docs only if you want them in the build context; remove this line if needed
+# docs/
