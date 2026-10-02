@@ -36,4 +36,7 @@ public class Player
     }
 
     public ICollection<PlayerMatchStatistic> MatchStatistics { get; set; } = new List<PlayerMatchStatistic>();
+    public ICollection<PlayerAssessment> Assessments { get; set; } = new List<PlayerAssessment>();
+    public ICollection<DevelopmentGoal> DevelopmentGoals { get; set; } = new List<DevelopmentGoal>();
+    public ICollection<DevelopmentReport> DevelopmentReports { get; set; } = new List<DevelopmentReport>();
 }
