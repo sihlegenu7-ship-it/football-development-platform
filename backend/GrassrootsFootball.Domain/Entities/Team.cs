@@ -1,0 +1,35 @@
+namespace GrassrootsFootball.Domain.Entities;
+
+public class Team
+{
+    private Academy? _academy;
+    private Coach? _coach;
+
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string AgeGroup { get; set; } = string.Empty;
+    public Guid AcademyId { get; private set; }
+    public Guid? CoachId { get; private set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public Academy Academy
+    {
+        get => _academy ?? throw new InvalidOperationException("Academy is not assigned.");
+        set
+        {
+            _academy = value;
+            AcademyId = value.Id;
+        }
+    }
+
+    public Coach? Coach
+    {
+        get => _coach;
+        set
+        {
+            _coach = value;
+            CoachId = value?.Id;
+        }
+    }
+}
