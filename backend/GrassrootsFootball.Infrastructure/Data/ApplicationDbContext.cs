@@ -16,6 +16,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<Team> Teams => Set<Team>();
     public DbSet<Coach> Coaches => Set<Coach>();
     public DbSet<Player> Players => Set<Player>();
+    public DbSet<Match> Matches => Set<Match>();
+    public DbSet<PlayerMatchStatistic> PlayerMatchStatistics => Set<PlayerMatchStatistic>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,6 +63,11 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .WithOne(p => p.Team)
                 .HasForeignKey(p => p.TeamId)
                 .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasMany(t => t.Matches)
+                .WithOne(m => m.Team)
+                .HasForeignKey(m => m.TeamId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Coach>(entity =>
@@ -78,6 +85,52 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
             entity.Property(p => p.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(p => p.LastName).IsRequired().HasMaxLength(100);
             entity.Property(p => p.PreferredFoot).HasMaxLength(20);
+
+            entity.HasMany(p => p.MatchStatistics)
+                .WithOne(m => m.Player)
+                .HasForeignKey(m => m.PlayerId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Match>(entity =>
+        {
+            entity.HasKey(m => m.Id);
+            entity.Property(m => m.Opponent).IsRequired().HasMaxLength(200);
+            entity.Property(m => m.Competition).IsRequired().HasMaxLength(100);
+            entity.Property(m => m.Venue).HasMaxLength(200);
+            entity.Property(m => m.Result).HasMaxLength(50);
+            entity.Property(m => m.Notes).HasMaxLength(1000);
+
+            entity.HasOne(m => m.Team)
+                .WithMany(t => t.Matches)
+                .HasForeignKey(m => m.TeamId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasMany(m => m.PlayerStatistics)
+                .WithOne(s => s.Match)
+                .HasForeignKey(s => s.MatchId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PlayerMatchStatistic>(entity =>
+        {
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.MinutesPlayed).IsRequired();
+            entity.Property(s => s.Goals).IsRequired();
+            entity.Property(s => s.Assists).IsRequired();
+            entity.Property(s => s.Substitutions).IsRequired();
+
+            entity.HasOne(s => s.Match)
+                .WithMany(m => m.PlayerStatistics)
+                .HasForeignKey(s => s.MatchId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(s => s.Player)
+                .WithMany(p => p.MatchStatistics)
+                .HasForeignKey(s => s.PlayerId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(s => new { s.MatchId, s.PlayerId }).IsUnique();
         });
     }
 }
