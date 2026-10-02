@@ -15,7 +15,6 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<Academy> Academies => Set<Academy>();
     public DbSet<Team> Teams => Set<Team>();
     public DbSet<Coach> Coaches => Set<Coach>();
-    public DbSet<Player> Players => Set<Player>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -39,11 +38,6 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .WithOne(c => c.Academy)
                 .HasForeignKey(c => c.AcademyId)
                 .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasMany(a => a.Players)
-                .WithOne(p => p.Academy)
-                .HasForeignKey(p => p.AcademyId)
-                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Team>(entity =>
@@ -56,11 +50,6 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .WithMany(c => c.Teams)
                 .HasForeignKey(t => t.CoachId)
                 .OnDelete(DeleteBehavior.SetNull);
-
-            entity.HasMany(t => t.Players)
-                .WithOne(p => p.Team)
-                .HasForeignKey(p => p.TeamId)
-                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<Coach>(entity =>
@@ -70,14 +59,6 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
             entity.Property(c => c.LastName).IsRequired().HasMaxLength(100);
             entity.Property(c => c.Email).IsRequired().HasMaxLength(200);
             entity.Property(c => c.Phone).HasMaxLength(50);
-        });
-
-        modelBuilder.Entity<Player>(entity =>
-        {
-            entity.HasKey(p => p.Id);
-            entity.Property(p => p.FirstName).IsRequired().HasMaxLength(100);
-            entity.Property(p => p.LastName).IsRequired().HasMaxLength(100);
-            entity.Property(p => p.PreferredFoot).HasMaxLength(20);
         });
     }
 }

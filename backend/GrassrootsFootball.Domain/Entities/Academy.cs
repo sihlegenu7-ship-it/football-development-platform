@@ -13,5 +13,4 @@ public class Academy
 
     public ICollection<Team> Teams { get; set; } = new List<Team>();
     public ICollection<Coach> Coaches { get; set; } = new List<Coach>();
-    public ICollection<Player> Players { get; set; } = new List<Player>();
 }
