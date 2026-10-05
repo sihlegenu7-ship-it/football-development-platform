@@ -2,6 +2,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using GrassrootsFootball.Domain.Entities;
 using GrassrootsFootball.Infrastructure.Data;
 using GrassrootsFootball.Infrastructure.Identity;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -18,10 +19,16 @@ public class Program
     {
         var builder = WebApplication.CreateBuilder(args);
 
-        var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-        if (string.IsNullOrWhiteSpace(connectionString))
+        var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+            ?? "Data Source=grassrootsfootball.db";
+
+        var databaseProvider = builder.Configuration["DatabaseProvider"] ?? "Sqlite";
+
+        if (databaseProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase)
+            && (!connectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase)
+                || connectionString.Contains("Server=", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("The connection string 'DefaultConnection' was not configured.");
+            connectionString = "Data Source=grassrootsfootball.db";
         }
 
         var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()
@@ -33,7 +40,16 @@ public class Program
         }
 
         builder.Services.AddDbContext<ApplicationDbContext>(options =>
-            options.UseSqlServer(connectionString, sqlOptions => sqlOptions.EnableRetryOnFailure()));
+        {
+            if (databaseProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase)
+                || connectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase))
+            {
+                options.UseSqlite(connectionString);
+                return;
+            }
+
+            options.UseSqlServer(connectionString, sqlOptions => sqlOptions.EnableRetryOnFailure());
+        });
 
         builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
             {
@@ -83,10 +99,14 @@ public class Program
 
         using (var scope = app.Services.CreateScope())
         {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
             try
             {
+                await db.Database.EnsureCreatedAsync();
+
                 foreach (var roleName in new[] { "Administrator", "Coach" })
                 {
                     if (!await roleManager.RoleExistsAsync(roleName))
@@ -94,10 +114,12 @@ public class Program
                         await roleManager.CreateAsync(new ApplicationRole(roleName));
                     }
                 }
+
+                await SeedDevelopmentDataAsync(db, userManager);
             }
             catch (Exception ex)
             {
-                app.Logger.LogWarning(ex, "Identity roles could not be initialized because the database is unavailable. Startup will continue until a valid SQL Server connection is configured.");
+                app.Logger.LogWarning(ex, "Database initialization could not complete. The API will continue but database-backed features may be unavailable until the database connection is valid.");
             }
         }
 
@@ -116,6 +138,71 @@ public class Program
         })).WithName("GetRoot").WithOpenApi();
 
         app.MapGet("/health", () => Results.Ok("Healthy")).WithName("GetHealth").WithOpenApi();
+
+        app.MapGet("/api/overview", async (ApplicationDbContext db) =>
+        {
+            var academyCount = await db.Academies.CountAsync();
+            var teamCount = await db.Teams.CountAsync();
+            var playerCount = await db.Players.CountAsync();
+            var coachCount = await db.Coaches.CountAsync();
+
+            return Results.Ok(new
+            {
+                academyCount,
+                teamCount,
+                playerCount,
+                coachCount,
+                generatedAt = DateTime.UtcNow
+            });
+        }).AllowAnonymous();
+
+        app.MapGet("/api/academies", async (ApplicationDbContext db) =>
+        {
+            var academies = await db.Academies
+                .Include(a => a.Teams)
+                .Include(a => a.Coaches)
+                .Include(a => a.Players)
+                .OrderBy(a => a.Name)
+                .ToListAsync();
+
+            return Results.Ok(academies.Select(a => new
+            {
+                id = a.Id,
+                name = a.Name,
+                description = a.Description,
+                location = a.Location,
+                contactEmail = a.ContactEmail,
+                contactPhone = a.ContactPhone,
+                isActive = a.IsActive,
+                createdAt = a.CreatedAt,
+                teamCount = a.Teams.Count,
+                coachCount = a.Coaches.Count,
+                playerCount = a.Players.Count
+            }));
+        }).AllowAnonymous();
+
+        app.MapGet("/api/players", async (ApplicationDbContext db) =>
+        {
+            var players = await db.Players
+                .Include(p => p.Academy)
+                .Include(p => p.Team)
+                .OrderBy(p => p.LastName)
+                .ThenBy(p => p.FirstName)
+                .ToListAsync();
+
+            return Results.Ok(players.Select(p => new
+            {
+                id = p.Id,
+                firstName = p.FirstName,
+                lastName = p.LastName,
+                preferredFoot = p.PreferredFoot,
+                dateOfBirth = p.DateOfBirth,
+                academyName = p.Academy.Name,
+                teamName = p.Team != null ? p.Team.Name : null,
+                isActive = p.IsActive,
+                createdAt = p.CreatedAt
+            }));
+        }).AllowAnonymous();
 
         app.MapGroup("/api/auth")
             .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
@@ -214,6 +301,89 @@ public class Program
             .WithName("GetCoachSecureEndpoint");
 
         app.Run();
+    }
+
+    private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager)
+    {
+        if (await db.Academies.AnyAsync())
+        {
+            return;
+        }
+
+        var academy = new Academy
+        {
+            Name = "Cape Town Youth Academy",
+            Description = "Regional grassroots football academy focused on player development and coaching progression.",
+            Location = "Cape Town, South Africa",
+            ContactEmail = "academy@grassroots.local",
+            ContactPhone = "+27 21 555 0101",
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var coach = new Coach
+        {
+            FirstName = "Aiden",
+            LastName = "Mokoena",
+            Email = "coach@grassroots.local",
+            Phone = "+27 83 555 0404",
+            Academy = academy,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var team = new Team
+        {
+            Name = "U17 Development Squad",
+            AgeGroup = "U17",
+            Academy = academy,
+            Coach = coach,
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var players = new[]
+        {
+            new Player { FirstName = "Liam", LastName = "van der Merwe", PreferredFoot = "Right", DateOfBirth = new DateOnly(2010, 4, 12), Academy = academy, Team = team, IsActive = true, CreatedAt = DateTime.UtcNow },
+            new Player { FirstName = "Sipho", LastName = "Ndlovu", PreferredFoot = "Left", DateOfBirth = new DateOnly(2011, 7, 19), Academy = academy, Team = team, IsActive = true, CreatedAt = DateTime.UtcNow },
+            new Player { FirstName = "Mason", LastName = "Botha", PreferredFoot = "Right", DateOfBirth = new DateOnly(2011, 1, 5), Academy = academy, Team = team, IsActive = true, CreatedAt = DateTime.UtcNow },
+            new Player { FirstName = "Thabo", LastName = "Khumalo", PreferredFoot = "Both", DateOfBirth = new DateOnly(2010, 10, 28), Academy = academy, Team = team, IsActive = true, CreatedAt = DateTime.UtcNow }
+        };
+
+        var match = new Match
+        {
+            Opponent = "Northside FC",
+            MatchDate = DateTime.UtcNow.AddDays(3),
+            Competition = "Regional League",
+            Venue = "Greenwood Stadium",
+            Result = "Pending",
+            Notes = "Key developmental fixture for the U17 squad.",
+            Team = team,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        db.Academies.Add(academy);
+        db.Coaches.Add(coach);
+        db.Teams.Add(team);
+        db.Players.AddRange(players);
+        db.Matches.Add(match);
+        await db.SaveChangesAsync();
+
+        var adminEmail = "admin@grassroots.local";
+        if (await userManager.FindByEmailAsync(adminEmail) is null)
+        {
+            var adminUser = new ApplicationUser
+            {
+                UserName = adminEmail,
+                Email = adminEmail,
+                EmailConfirmed = true
+            };
+
+            var createResult = await userManager.CreateAsync(adminUser, "Admin123!");
+            if (createResult.Succeeded)
+            {
+                await userManager.AddToRoleAsync(adminUser, "Administrator");
+            }
+        }
     }
 
     private static string CreateJwtToken(ApplicationUser user, IEnumerable<string> roles, JwtSettings jwtSettings)
