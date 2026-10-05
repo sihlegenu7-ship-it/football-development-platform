@@ -52,3 +52,4 @@ Desktop.ini
 # Logs
 logs/
 *.log
+backend/GrassrootsFootball.API/*.db

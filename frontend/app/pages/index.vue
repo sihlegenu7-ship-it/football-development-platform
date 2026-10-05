@@ -1,19 +1,74 @@
 <script setup lang="ts">
+import { fetchApiOverview, fetchPlayers } from '~/services/apiService';
+import type { DashboardPlayerView, PlayerSummary } from '~/types/api';
+
 const { apiBaseUrl } = useBackendConfig();
 
-const summaryCards = [
-  { label: 'Active Players', value: '128', change: '+12 this month' },
-  { label: 'Teams', value: '8', change: '2 age groups' },
-  { label: 'Attendance', value: '91%', change: '+4% vs last month' },
-  { label: 'API Status', value: 'Connected', change: apiBaseUrl },
+const { data: overviewData, pending: overviewPending } = await useAsyncData('dashboardOverview', () => fetchApiOverview());
+const { data: playersData, pending: playersPending } = await useAsyncData('dashboardPlayers', () => fetchPlayers());
+
+const fallbackPlayers: PlayerSummary[] = [
+  {
+    id: '1',
+    firstName: 'Liam',
+    lastName: 'Smith',
+    preferredFoot: 'Right',
+    academyName: 'Cape Town Youth Academy',
+    teamName: 'U17 Development Squad',
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: '2',
+    firstName: 'Joshua',
+    lastName: 'Nkosi',
+    preferredFoot: 'Left',
+    academyName: 'Cape Town Youth Academy',
+    teamName: 'U17 Development Squad',
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: '3',
+    firstName: 'Aiden',
+    lastName: 'Morel',
+    preferredFoot: 'Right',
+    academyName: 'Cape Town Youth Academy',
+    teamName: 'U17 Development Squad',
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: '4',
+    firstName: 'Mpho',
+    lastName: 'Dlamini',
+    preferredFoot: 'Both',
+    academyName: 'Cape Town Youth Academy',
+    teamName: 'U17 Development Squad',
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
 ];
 
-const playerOverview = [
-  { id: 1, player: 'Liam Smith', age: 15, position: 'CM', status: 'On track', attendance: '95%' },
-  { id: 2, player: 'Joshua Nkosi', age: 14, position: 'RW', status: 'Improving', attendance: '90%' },
-  { id: 3, player: 'Aiden Morel', age: 16, position: 'CB', status: 'Focus area', attendance: '88%' },
-  { id: 4, player: 'Mpho Dlamini', age: 13, position: 'ST', status: 'On track', attendance: '97%' },
-];
+const activePlayers = computed<PlayerSummary[]>(() => playersData.value?.length ? playersData.value : fallbackPlayers);
+
+const summaryCards = computed(() => [
+  { label: 'Active Players', value: String(overviewData.value?.playerCount ?? activePlayers.value.length), change: '+live from API' },
+  { label: 'Teams', value: String(overviewData.value?.teamCount ?? 8), change: 'Current squad view' },
+  { label: 'Academies', value: String(overviewData.value?.academyCount ?? 1), change: 'Registered centres' },
+  { label: 'API Status', value: 'Connected', change: apiBaseUrl },
+]);
+
+const playerOverview = computed<DashboardPlayerView[]>(() =>
+  activePlayers.value.slice(0, 4).map((player) => ({
+    id: player.id,
+    player: `${player.firstName} ${player.lastName}`,
+    age: player.dateOfBirth ? Math.max(0, new Date().getFullYear() - new Date(player.dateOfBirth).getFullYear()) : 15,
+    position: player.preferredFoot ?? 'RW',
+    status: player.isActive ? 'On track' : 'Inactive',
+    attendance: '94%',
+  })),
+);
 
 const trainingPlan = [
   { title: 'Technical passing patterns', team: 'U15 Blue', time: 'Mon 17:30', focus: 'Passing under pressure' },
@@ -54,6 +109,10 @@ const upcomingMatches = [
       <small>{{ item.change }}</small>
     </article>
   </section>
+
+  <div v-if="overviewPending || playersPending" class="status-banner">
+    Fetching live academy data...
+  </div>
 
   <section class="content-grid">
     <article class="panel large-panel">
