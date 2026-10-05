@@ -66,11 +66,25 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .WithOne(p => p.Team)
                 .HasForeignKey(p => p.TeamId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
 
-            entity.HasMany(t => t.Matches)
-                .WithOne(m => m.Team)
-                .HasForeignKey(m => m.TeamId)
-                .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<Coach>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.Property(c => c.FirstName).IsRequired().HasMaxLength(100);
+            entity.Property(c => c.LastName).IsRequired().HasMaxLength(100);
+            entity.Property(c => c.Email).IsRequired().HasMaxLength(200);
+            entity.Property(c => c.Phone).HasMaxLength(50);
+
+            entity.HasMany(c => c.Assessments)
+                .WithOne(a => a.Coach)
+                .HasForeignKey(a => a.CoachId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasMany(c => c.DevelopmentGoals)
+                .WithOne(g => g.Coach)
+                .HasForeignKey(g => g.CoachId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Player>(entity =>
@@ -96,25 +110,6 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<Coach>(entity =>
-        {
-            entity.HasKey(c => c.Id);
-            entity.Property(c => c.FirstName).IsRequired().HasMaxLength(100);
-            entity.Property(c => c.LastName).IsRequired().HasMaxLength(100);
-            entity.Property(c => c.Email).IsRequired().HasMaxLength(200);
-            entity.Property(c => c.Phone).HasMaxLength(50);
-
-            entity.HasMany(c => c.Assessments)
-                .WithOne(a => a.Coach)
-                .HasForeignKey(a => a.CoachId)
-                .OnDelete(DeleteBehavior.Restrict);
-
-            entity.HasMany(c => c.DevelopmentGoals)
-                .WithOne(g => g.Coach)
-                .HasForeignKey(g => g.CoachId)
-                .OnDelete(DeleteBehavior.Restrict);
-        });
-
         modelBuilder.Entity<Match>(entity =>
         {
             entity.HasKey(m => m.Id);
@@ -138,22 +133,19 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
         modelBuilder.Entity<PlayerMatchStatistic>(entity =>
         {
             entity.HasKey(s => s.Id);
-            entity.Property(s => s.MinutesPlayed).IsRequired();
-            entity.Property(s => s.Goals).IsRequired();
-            entity.Property(s => s.Assists).IsRequired();
-            entity.Property(s => s.Substitutions).IsRequired();
-
-            entity.HasOne(s => s.Match)
-                .WithMany(m => m.PlayerStatistics)
-                .HasForeignKey(s => s.MatchId)
-                .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(s => s.Player)
                 .WithMany(p => p.MatchStatistics)
                 .HasForeignKey(s => s.PlayerId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            entity.HasIndex(s => new { s.MatchId, s.PlayerId }).IsUnique();
+            entity.HasOne(s => s.Match)
+                .WithMany(m => m.PlayerStatistics)
+                .HasForeignKey(s => s.MatchId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(s => new { s.MatchId, s.PlayerId })
+                .IsUnique();
         });
 
         modelBuilder.Entity<PlayerAssessment>(entity =>
