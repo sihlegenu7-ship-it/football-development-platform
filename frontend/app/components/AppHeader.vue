@@ -1,9 +1,10 @@
 <script setup lang="ts">
 const navigationItems = [
-  { label: 'Home', to: '/' },
+  { label: 'Dashboard', to: '/' },
   { label: 'Academy', to: '/' },
-  { label: 'Players', to: '/' },
-  { label: 'Training', to: '/' },
+  { label: 'Players', to: '/players' },
+  { label: 'Training', to: '/training' },
+  { label: 'Matches', to: '/matches' },
 ];
 </script>
 
