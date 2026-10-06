@@ -35,5 +35,6 @@ public class Team
 
     public ICollection<Player> Players { get; set; } = new List<Player>();
     public ICollection<Match> Matches { get; set; } = new List<Match>();
+    public ICollection<TrainingSession> TrainingSessions { get; set; } = new List<TrainingSession>();
     public ICollection<DevelopmentReport> DevelopmentReports { get; set; } = new List<DevelopmentReport>();
 }

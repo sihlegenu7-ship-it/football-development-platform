@@ -20,6 +20,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<PlayerMatchStatistic> PlayerMatchStatistics => Set<PlayerMatchStatistic>();
     public DbSet<PlayerAssessment> PlayerAssessments => Set<PlayerAssessment>();
     public DbSet<DevelopmentGoal> DevelopmentGoals => Set<DevelopmentGoal>();
+    public DbSet<TrainingSession> TrainingSessions => Set<TrainingSession>();
+    public DbSet<TrainingAttendance> TrainingAttendances => Set<TrainingAttendance>();
     public DbSet<DevelopmentReport> DevelopmentReports => Set<DevelopmentReport>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -184,6 +186,49 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
                 .WithMany(c => c.DevelopmentGoals)
                 .HasForeignKey(g => g.CoachId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TrainingSession>(entity =>
+        {
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.Focus).IsRequired().HasMaxLength(200);
+            entity.Property(s => s.Notes).HasMaxLength(1000);
+
+            entity.HasOne(s => s.Team)
+                .WithMany(t => t.TrainingSessions)
+                .HasForeignKey(s => s.TeamId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(s => s.Coach)
+                .WithMany(c => c.TrainingSessions)
+                .HasForeignKey(s => s.CoachId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasMany(s => s.Attendance)
+                .WithOne(a => a.TrainingSession)
+                .HasForeignKey(a => a.TrainingSessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TrainingAttendance>(entity =>
+        {
+            entity.HasKey(a => a.Id);
+            entity.Property(a => a.Notes).HasMaxLength(500);
+            entity.Property(a => a.Status)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            entity.HasOne(a => a.TrainingSession)
+                .WithMany(s => s.Attendance)
+                .HasForeignKey(a => a.TrainingSessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(a => a.Player)
+                .WithMany(p => p.TrainingAttendances)
+                .HasForeignKey(a => a.PlayerId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(a => new { a.TrainingSessionId, a.PlayerId }).IsUnique();
         });
 
         modelBuilder.Entity<DevelopmentReport>(entity =>
