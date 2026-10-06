@@ -762,6 +762,155 @@ public class Program
             });
         }).RequireAuthorization();
 
+        app.MapPost("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, SavePlayerMatchStatisticsRequest request, ApplicationDbContext db) =>
+        {
+            if (request.MinutesPlayed < 0)
+            {
+                return Results.BadRequest(new { message = "Minutes played cannot be negative." });
+            }
+
+            if (request.Goals < 0)
+            {
+                return Results.BadRequest(new { message = "Goals cannot be negative." });
+            }
+
+            if (request.Assists < 0)
+            {
+                return Results.BadRequest(new { message = "Assists cannot be negative." });
+            }
+
+            if (request.Substitutions < 0)
+            {
+                return Results.BadRequest(new { message = "Substitutions cannot be negative." });
+            }
+
+            var match = await db.Matches
+                .Include(m => m.Team)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+            {
+                return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            var player = await db.Players
+                .Include(p => p.Team)
+                .FirstOrDefaultAsync(p => p.Id == request.PlayerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (player.TeamId != match.TeamId)
+            {
+                return Results.BadRequest(new { message = "Player must belong to the same team as the match." });
+            }
+
+            var existing = await db.PlayerMatchStatistics
+                .FirstOrDefaultAsync(s => s.MatchId == matchId && s.PlayerId == request.PlayerId);
+
+            if (existing is null)
+            {
+                existing = new PlayerMatchStatistic
+                {
+                    Match = match,
+                    Player = player,
+                };
+
+                db.PlayerMatchStatistics.Add(existing);
+            }
+
+            existing.Starts = request.Starts;
+            existing.MinutesPlayed = request.MinutesPlayed;
+            existing.Goals = request.Goals;
+            existing.Assists = request.Assists;
+            existing.Substitutions = request.Substitutions;
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                id = existing.Id,
+                matchId = existing.MatchId,
+                playerId = existing.PlayerId,
+                starts = existing.Starts,
+                minutesPlayed = existing.MinutesPlayed,
+                goals = existing.Goals,
+                assists = existing.Assists,
+                substitutions = existing.Substitutions,
+            });
+        }).RequireAuthorization();
+
+        app.MapGet("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, ApplicationDbContext db) =>
+        {
+            var match = await db.Matches
+                .Include(m => m.Team)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+            {
+                return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            var statistics = await db.PlayerMatchStatistics
+                .Include(s => s.Player)
+                .Where(s => s.MatchId == matchId)
+                .OrderBy(s => s.Player.LastName)
+                .ThenBy(s => s.Player.FirstName)
+                .ToListAsync();
+
+            return Results.Ok(statistics.Select(s => new
+            {
+                id = s.Id,
+                matchId = s.MatchId,
+                playerId = s.PlayerId,
+                playerName = $"{s.Player.FirstName} {s.Player.LastName}",
+                starts = s.Starts,
+                minutesPlayed = s.MinutesPlayed,
+                goals = s.Goals,
+                assists = s.Assists,
+                substitutions = s.Substitutions,
+            }));
+        }).RequireAuthorization();
+
+        app.MapGet("/api/players/{playerId:guid}/season-statistics", async (Guid playerId, ApplicationDbContext db, string? season = null) =>
+        {
+            var player = await db.Players
+                .FirstOrDefaultAsync(p => p.Id == playerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            var statistics = await db.PlayerMatchStatistics
+                .Include(s => s.Match)
+                .Where(s => s.PlayerId == playerId)
+                .ToListAsync();
+
+            var totalMatches = statistics.Select(s => s.MatchId).Distinct().Count();
+            var totalMinutes = statistics.Sum(s => s.MinutesPlayed);
+            var totalGoals = statistics.Sum(s => s.Goals);
+            var totalAssists = statistics.Sum(s => s.Assists);
+            var totalSubstitutions = statistics.Sum(s => s.Substitutions);
+            var totalStarts = statistics.Count(s => s.Starts);
+
+            return Results.Ok(new
+            {
+                playerId = player.Id,
+                playerName = $"{player.FirstName} {player.LastName}",
+                season = string.IsNullOrWhiteSpace(season) ? "Current Season" : season,
+                totalMatches,
+                totalMinutes,
+                totalGoals,
+                totalAssists,
+                totalSubstitutions,
+                totalStarts,
+                derivedFromStoredRecords = true,
+            });
+        }).RequireAuthorization();
+
         app.MapGroup("/api/auth")
             .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
             {
@@ -878,6 +1027,14 @@ public class Program
     private sealed record AssignAcademyRequest(Guid AcademyId);
 
     private sealed record AssignTeamRequest(Guid TeamId);
+
+    private sealed record SavePlayerMatchStatisticsRequest(
+        Guid PlayerId,
+        bool Starts,
+        int MinutesPlayed,
+        int Goals,
+        int Assists,
+        int Substitutions);
 
     private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager)
     {
