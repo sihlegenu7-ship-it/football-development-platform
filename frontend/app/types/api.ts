@@ -62,6 +62,67 @@ export interface PlayerSummary {
   createdAt: string;
 }
 
+export interface PlayerProfileAssessment {
+  id: string;
+  assessmentDate: string;
+  category: string;
+  area: string;
+  score: number;
+  notes?: string | null;
+  coachName?: string | null;
+}
+
+export interface PlayerProfileGoal {
+  id: string;
+  title: string;
+  description?: string | null;
+  category: string;
+  currentValue: number;
+  targetValue: number;
+  deadline: string;
+  status: string;
+  coachNotes?: string | null;
+  coachName?: string | null;
+  progress: number;
+}
+
+export interface PlayerProfileDevelopmentHistoryItem {
+  label: string;
+  value: number;
+}
+
+export interface PlayerProfileMatch {
+  id: string;
+  opponent: string;
+  result: string;
+  competition: string;
+  matchDate: string;
+  starts: boolean;
+  minutesPlayed: number;
+  goals: number;
+  assists: number;
+}
+
+export interface PlayerProfileResponse {
+  id: string;
+  name: string;
+  teamName: string;
+  preferredFoot?: string | null;
+  dateOfBirth?: string | null;
+  age: number;
+  position: string;
+  joinDate: string;
+  attendancePercentage: number;
+  status: string;
+  progress: number;
+  developmentSummary: string;
+  recentAssessment: string;
+  assessments: PlayerProfileAssessment[];
+  developmentHistory: PlayerProfileDevelopmentHistoryItem[];
+  developmentGoals: PlayerProfileGoal[];
+  recentMatches: PlayerProfileMatch[];
+}
+
 export interface DashboardPlayerView {
   id: string;
   player: string;

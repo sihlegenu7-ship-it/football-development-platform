@@ -204,6 +204,30 @@ public class Program
             }));
         }).AllowAnonymous();
 
+        app.MapGet("/api/players/{playerId:guid}/profile", async (Guid playerId, ApplicationDbContext db) =>
+        {
+            var player = await db.Players
+                .Include(p => p.Academy)
+                .Include(p => p.Team)
+                .Include(p => p.Assessments)
+                .ThenInclude(a => a.Coach)
+                .Include(p => p.DevelopmentGoals)
+                .ThenInclude(g => g.Coach)
+                .Include(p => p.TrainingAttendances)
+                .ThenInclude(a => a.TrainingSession)
+                .Include(p => p.MatchStatistics)
+                .ThenInclude(s => s.Match)
+                .FirstOrDefaultAsync(p => p.Id == playerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            var profile = PlayerProfileBuilder.BuildFor(player);
+            return Results.Ok(profile);
+        }).AllowAnonymous();
+
         app.MapGet("/api/training/sessions", async (ApplicationDbContext db, Guid? teamId) =>
         {
             var query = db.TrainingSessions
