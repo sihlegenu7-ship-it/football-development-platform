@@ -130,6 +130,9 @@ public class Program
             app.UseSwaggerUI();
         }
 
+        app.UseAuthentication();
+        app.UseAuthorization();
+
         app.MapGet("/", () => Results.Ok(new
         {
             service = "GrassrootsFootball API",
@@ -154,7 +157,7 @@ public class Program
                 coachCount,
                 generatedAt = DateTime.UtcNow
             });
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/academies", async (ApplicationDbContext db) =>
         {
@@ -179,7 +182,7 @@ public class Program
                 coachCount = a.Coaches.Count,
                 playerCount = a.Players.Count
             }));
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/players", async (ApplicationDbContext db) =>
         {
@@ -202,7 +205,7 @@ public class Program
                 isActive = p.IsActive,
                 createdAt = p.CreatedAt
             }));
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/players/{playerId:guid}/profile", async (Guid playerId, ApplicationDbContext db) =>
         {
@@ -226,7 +229,7 @@ public class Program
 
             var profile = PlayerProfileBuilder.BuildFor(player);
             return Results.Ok(profile);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/players/{playerId:guid}/report", async (Guid playerId, ApplicationDbContext db) =>
         {
@@ -250,7 +253,7 @@ public class Program
 
             var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
             return Results.Ok(report);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/players/{playerId:guid}/development-report", async (Guid playerId, ApplicationDbContext db) =>
         {
@@ -274,7 +277,7 @@ public class Program
 
             var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
             return Results.Ok(report);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/training/sessions", async (ApplicationDbContext db, Guid? teamId) =>
         {
@@ -319,7 +322,7 @@ public class Program
             });
 
             return Results.Ok(response);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapPost("/api/training/sessions", async (CreateTrainingSessionRequest request, ApplicationDbContext db) =>
         {
@@ -363,7 +366,7 @@ public class Program
                 focus = session.Focus,
                 notes = session.Notes,
             });
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/training/{sessionId:guid}/attendance", async (Guid sessionId, ApplicationDbContext db) =>
         {
@@ -390,7 +393,7 @@ public class Program
                 });
 
             return Results.Ok(rows);
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapPost("/api/training/attendance", async (SaveTrainingAttendanceRequest request, ApplicationDbContext db) =>
         {
@@ -435,7 +438,7 @@ public class Program
                 playerId = player.Id,
                 status = request.Status.ToString(),
             });
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/attendance/player/{playerId:guid}", async (Guid playerId, ApplicationDbContext db) =>
         {
@@ -462,7 +465,7 @@ public class Program
                 excusedCount = summary.ExcusedCount,
                 attendancePercentage = summary.AttendancePercentage,
             });
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGet("/api/attendance/team/{teamId:guid}", async (Guid teamId, ApplicationDbContext db) =>
         {
@@ -493,7 +496,7 @@ public class Program
                 excusedCount = summary.ExcusedCount,
                 attendancePercentage = summary.AttendancePercentage,
             });
-        }).AllowAnonymous();
+        }).RequireAuthorization();
 
         app.MapGroup("/api/auth")
             .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
