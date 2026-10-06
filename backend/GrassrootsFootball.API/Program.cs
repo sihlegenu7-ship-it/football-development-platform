@@ -365,6 +365,64 @@ public class Program
             });
         }).AllowAnonymous();
 
+        app.MapGet("/api/attendance/player/{playerId:guid}", async (Guid playerId, ApplicationDbContext db) =>
+        {
+            var player = await db.Players
+                .Include(p => p.TrainingAttendances)
+                .ThenInclude(a => a.TrainingSession)
+                .FirstOrDefaultAsync(p => p.Id == playerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            var summary = AttendanceStatisticsCalculator.CalculateForPlayer(player);
+
+            return Results.Ok(new
+            {
+                playerId = player.Id,
+                playerName = $"{player.FirstName} {player.LastName}",
+                totalSessions = summary.TotalSessions,
+                totalRecords = summary.TotalRecords,
+                presentCount = summary.PresentCount,
+                absentCount = summary.AbsentCount,
+                excusedCount = summary.ExcusedCount,
+                attendancePercentage = summary.AttendancePercentage,
+            });
+        }).AllowAnonymous();
+
+        app.MapGet("/api/attendance/team/{teamId:guid}", async (Guid teamId, ApplicationDbContext db) =>
+        {
+            var team = await db.Teams
+                .Include(t => t.Players)
+                .ThenInclude(p => p.TrainingAttendances)
+                .ThenInclude(a => a.TrainingSession)
+                .Include(t => t.TrainingSessions)
+                .ThenInclude(s => s.Attendance)
+                .ThenInclude(a => a.Player)
+                .FirstOrDefaultAsync(t => t.Id == teamId);
+
+            if (team is null)
+            {
+                return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            var summary = AttendanceStatisticsCalculator.CalculateForTeam(team);
+
+            return Results.Ok(new
+            {
+                teamId = team.Id,
+                teamName = team.Name,
+                totalSessions = summary.TotalSessions,
+                totalRecords = summary.TotalRecords,
+                presentCount = summary.PresentCount,
+                absentCount = summary.AbsentCount,
+                excusedCount = summary.ExcusedCount,
+                attendancePercentage = summary.AttendancePercentage,
+            });
+        }).AllowAnonymous();
+
         app.MapGroup("/api/auth")
             .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
             {
@@ -543,7 +601,17 @@ public class Program
             RecordedAt = DateTime.UtcNow,
         };
 
+        var alternativeAttendance = new TrainingAttendance
+        {
+            TrainingSession = trainingSession,
+            Player = players[1],
+            Status = AttendanceStatus.Absent,
+            Notes = "School commitment prevented attendance.",
+            RecordedAt = DateTime.UtcNow,
+        };
+
         trainingSession.Attendance.Add(attendance);
+        trainingSession.Attendance.Add(alternativeAttendance);
 
         db.Academies.Add(academy);
         db.Coaches.Add(coach);
