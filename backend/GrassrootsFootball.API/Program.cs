@@ -228,6 +228,54 @@ public class Program
             return Results.Ok(profile);
         }).AllowAnonymous();
 
+        app.MapGet("/api/players/{playerId:guid}/report", async (Guid playerId, ApplicationDbContext db) =>
+        {
+            var player = await db.Players
+                .Include(p => p.Academy)
+                .Include(p => p.Team)
+                .Include(p => p.Assessments)
+                .ThenInclude(a => a.Coach)
+                .Include(p => p.DevelopmentGoals)
+                .ThenInclude(g => g.Coach)
+                .Include(p => p.TrainingAttendances)
+                .ThenInclude(a => a.TrainingSession)
+                .Include(p => p.MatchStatistics)
+                .ThenInclude(s => s.Match)
+                .FirstOrDefaultAsync(p => p.Id == playerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
+            return Results.Ok(report);
+        }).AllowAnonymous();
+
+        app.MapGet("/api/players/{playerId:guid}/development-report", async (Guid playerId, ApplicationDbContext db) =>
+        {
+            var player = await db.Players
+                .Include(p => p.Academy)
+                .Include(p => p.Team)
+                .Include(p => p.Assessments)
+                .ThenInclude(a => a.Coach)
+                .Include(p => p.DevelopmentGoals)
+                .ThenInclude(g => g.Coach)
+                .Include(p => p.TrainingAttendances)
+                .ThenInclude(a => a.TrainingSession)
+                .Include(p => p.MatchStatistics)
+                .ThenInclude(s => s.Match)
+                .FirstOrDefaultAsync(p => p.Id == playerId);
+
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
+            return Results.Ok(report);
+        }).AllowAnonymous();
+
         app.MapGet("/api/training/sessions", async (ApplicationDbContext db, Guid? teamId) =>
         {
             var query = db.TrainingSessions
