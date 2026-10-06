@@ -231,6 +231,292 @@ public class Program
             return Results.Ok(profile);
         }).RequireAuthorization();
 
+        app.MapGet("/api/players/{playerId:guid}/assessments", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var assessments = await db.PlayerAssessments
+                .Include(a => a.Coach)
+                .Where(a => a.PlayerId == playerId)
+                .OrderByDescending(a => a.AssessmentDate)
+                .ToListAsync();
+
+            return Results.Ok(assessments.Select(MapAssessment));
+        }).RequireAuthorization();
+
+        app.MapPost("/api/players/{playerId:guid}/assessments", async (Guid playerId, SavePlayerAssessmentRequest request, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Category) || string.IsNullOrWhiteSpace(request.Area))
+            {
+                return Results.BadRequest(new { message = "Assessment category and area are required." });
+            }
+
+            if (request.Score < 0 || request.Score > 100)
+            {
+                return Results.BadRequest(new { message = "Assessment score must be between 0 and 100." });
+            }
+
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
+            if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            var assessment = new PlayerAssessment
+            {
+                Player = player,
+                Coach = coach,
+                AssessmentDate = request.AssessmentDate,
+                Category = request.Category.Trim(),
+                Area = request.Area.Trim(),
+                Score = request.Score,
+                Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+                CreatedAt = DateTime.UtcNow,
+            };
+
+            db.PlayerAssessments.Add(assessment);
+            await db.SaveChangesAsync();
+
+            return Results.Created($"/api/players/{playerId}/assessments/{assessment.Id}", MapAssessment(assessment));
+        }).RequireAuthorization();
+
+        app.MapPut("/api/players/{playerId:guid}/assessments/{assessmentId:guid}", async (Guid playerId, Guid assessmentId, SavePlayerAssessmentRequest request, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Category) || string.IsNullOrWhiteSpace(request.Area))
+            {
+                return Results.BadRequest(new { message = "Assessment category and area are required." });
+            }
+
+            if (request.Score < 0 || request.Score > 100)
+            {
+                return Results.BadRequest(new { message = "Assessment score must be between 0 and 100." });
+            }
+
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var assessment = await db.PlayerAssessments
+                .Include(a => a.Coach)
+                .FirstOrDefaultAsync(a => a.Id == assessmentId && a.PlayerId == playerId);
+
+            if (assessment is null)
+            {
+                return Results.NotFound(new { message = "Assessment was not found." });
+            }
+
+            var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
+            if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            assessment.AssessmentDate = request.AssessmentDate;
+            assessment.Category = request.Category.Trim();
+            assessment.Area = request.Area.Trim();
+            assessment.Score = request.Score;
+            assessment.Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+            assessment.Coach = coach;
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(MapAssessment(assessment));
+        }).RequireAuthorization();
+
+        app.MapGet("/api/players/{playerId:guid}/development-goals", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var goals = await db.DevelopmentGoals
+                .Include(g => g.Coach)
+                .Where(g => g.PlayerId == playerId)
+                .OrderBy(g => g.Deadline)
+                .ToListAsync();
+
+            return Results.Ok(goals.Select(MapDevelopmentGoal));
+        }).RequireAuthorization();
+
+        app.MapPost("/api/players/{playerId:guid}/development-goals", async (Guid playerId, SaveDevelopmentGoalRequest request, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Title))
+            {
+                return Results.BadRequest(new { message = "Goal title is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Category))
+            {
+                return Results.BadRequest(new { message = "Goal category is required." });
+            }
+
+            if (request.CurrentValue < 0)
+            {
+                return Results.BadRequest(new { message = "Current value cannot be negative." });
+            }
+
+            if (request.TargetValue < 0)
+            {
+                return Results.BadRequest(new { message = "Target value cannot be negative." });
+            }
+
+            if (!IsValidDevelopmentGoalDeadline(request.Deadline))
+            {
+                return Results.BadRequest(new { message = "Goal deadline must be provided and cannot be in the past." });
+            }
+
+            if (!IsValidDevelopmentGoalStatus(request.Status))
+            {
+                return Results.BadRequest(new { message = "Goal status must be Active, In Progress, Completed, or On Hold." });
+            }
+
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
+            if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            var goal = new DevelopmentGoal
+            {
+                Player = player,
+                Coach = coach,
+                Title = request.Title.Trim(),
+                Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+                Category = request.Category.Trim(),
+                CurrentValue = request.CurrentValue,
+                TargetValue = request.TargetValue,
+                Deadline = request.Deadline,
+                Status = request.Status.Trim(),
+                CoachNotes = string.IsNullOrWhiteSpace(request.CoachNotes) ? null : request.CoachNotes.Trim(),
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow,
+            };
+
+            db.DevelopmentGoals.Add(goal);
+            await db.SaveChangesAsync();
+
+            return Results.Created($"/api/players/{playerId}/development-goals/{goal.Id}", MapDevelopmentGoal(goal));
+        }).RequireAuthorization();
+
+        app.MapPut("/api/players/{playerId:guid}/development-goals/{goalId:guid}", async (Guid playerId, Guid goalId, SaveDevelopmentGoalRequest request, ApplicationDbContext db, HttpContext httpContext) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Title))
+            {
+                return Results.BadRequest(new { message = "Goal title is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Category))
+            {
+                return Results.BadRequest(new { message = "Goal category is required." });
+            }
+
+            if (request.CurrentValue < 0)
+            {
+                return Results.BadRequest(new { message = "Current value cannot be negative." });
+            }
+
+            if (request.TargetValue < 0)
+            {
+                return Results.BadRequest(new { message = "Target value cannot be negative." });
+            }
+
+            if (!IsValidDevelopmentGoalDeadline(request.Deadline))
+            {
+                return Results.BadRequest(new { message = "Goal deadline must be provided and cannot be in the past." });
+            }
+
+            if (!IsValidDevelopmentGoalStatus(request.Status))
+            {
+                return Results.BadRequest(new { message = "Goal status must be Active, In Progress, Completed, or On Hold." });
+            }
+
+            var player = await db.Players.FirstOrDefaultAsync(p => p.Id == playerId);
+            if (player is null)
+            {
+                return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!await CanAccessPlayerAsync(httpContext, db, playerId))
+            {
+                return Results.Forbid();
+            }
+
+            var goal = await db.DevelopmentGoals
+                .Include(g => g.Coach)
+                .FirstOrDefaultAsync(g => g.Id == goalId && g.PlayerId == playerId);
+
+            if (goal is null)
+            {
+                return Results.NotFound(new { message = "Development goal was not found." });
+            }
+
+            var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
+            if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            goal.Title = request.Title.Trim();
+            goal.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+            goal.Category = request.Category.Trim();
+            goal.CurrentValue = request.CurrentValue;
+            goal.TargetValue = request.TargetValue;
+            goal.Deadline = request.Deadline;
+            goal.Status = request.Status.Trim();
+            goal.CoachNotes = string.IsNullOrWhiteSpace(request.CoachNotes) ? null : request.CoachNotes.Trim();
+            goal.UpdatedAt = DateTime.UtcNow;
+            goal.Coach = coach;
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(MapDevelopmentGoal(goal));
+        }).RequireAuthorization();
+
         app.MapGet("/api/players/{playerId:guid}/report", async (Guid playerId, ApplicationDbContext db) =>
         {
             var player = await db.Players
@@ -1035,6 +1321,130 @@ public class Program
         int Goals,
         int Assists,
         int Substitutions);
+
+    private sealed record SavePlayerAssessmentRequest(
+        DateTime AssessmentDate,
+        string Category,
+        string Area,
+        int Score,
+        string? Notes);
+
+    private sealed record SaveDevelopmentGoalRequest(
+        string Title,
+        string Description,
+        string Category,
+        int CurrentValue,
+        int TargetValue,
+        DateTime Deadline,
+        string Status,
+        string? CoachNotes);
+
+    private static async Task<bool> CanAccessPlayerAsync(HttpContext httpContext, ApplicationDbContext db, Guid playerId)
+    {
+        var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return false;
+        }
+
+        if (httpContext.User.IsInRole("Administrator"))
+        {
+            return true;
+        }
+
+        var player = await db.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == playerId);
+        if (player is null)
+        {
+            return false;
+        }
+
+        var coach = await db.Coaches.AsNoTracking().FirstOrDefaultAsync(c => c.Email == email);
+        if (coach is null)
+        {
+            return false;
+        }
+
+        return coach.AcademyId == player.AcademyId;
+    }
+
+    private static async Task<Coach?> GetCurrentCoachForPlayerAsync(HttpContext httpContext, ApplicationDbContext db, Player player)
+    {
+        var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        if (httpContext.User.IsInRole("Administrator"))
+        {
+            return await db.Coaches
+                .Include(c => c.Academy)
+                .FirstOrDefaultAsync(c => c.AcademyId == player.AcademyId);
+        }
+
+        return await db.Coaches
+            .Include(c => c.Academy)
+            .FirstOrDefaultAsync(c => c.Email == email && c.AcademyId == player.AcademyId);
+    }
+
+    private static object MapAssessment(PlayerAssessment assessment)
+    {
+        return new
+        {
+            id = assessment.Id,
+            playerId = assessment.PlayerId,
+            coachId = assessment.CoachId,
+            assessmentDate = assessment.AssessmentDate,
+            category = assessment.Category,
+            area = assessment.Area,
+            score = assessment.Score,
+            notes = assessment.Notes,
+        };
+    }
+
+    private static object MapDevelopmentGoal(DevelopmentGoal goal)
+    {
+        return new
+        {
+            id = goal.Id,
+            playerId = goal.PlayerId,
+            coachId = goal.CoachId,
+            title = goal.Title,
+            description = goal.Description,
+            category = goal.Category,
+            currentValue = goal.CurrentValue,
+            targetValue = goal.TargetValue,
+            deadline = goal.Deadline,
+            status = goal.Status,
+            coachNotes = goal.CoachNotes,
+            createdAt = goal.CreatedAt,
+            updatedAt = goal.UpdatedAt,
+        };
+    }
+
+    private static bool IsValidDevelopmentGoalStatus(string status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return false;
+        }
+
+        var normalized = status.Trim();
+        return normalized.Equals("Active", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("In Progress", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("Completed", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("On Hold", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsValidDevelopmentGoalDeadline(DateTime deadline)
+    {
+        if (deadline == default)
+        {
+            return false;
+        }
+
+        return deadline >= DateTime.UtcNow.Date;
+    }
 
     private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager)
     {
