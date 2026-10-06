@@ -279,6 +279,270 @@ public class Program
             return Results.Ok(report);
         }).RequireAuthorization();
 
+        app.MapGet("/api/coaches", async (ApplicationDbContext db) =>
+        {
+            var coaches = await db.Coaches
+                .Include(c => c.Academy)
+                .Include(c => c.Teams)
+                .OrderBy(c => c.LastName)
+                .ThenBy(c => c.FirstName)
+                .ToListAsync();
+
+            return Results.Ok(coaches.Select(c => new
+            {
+                id = c.Id,
+                firstName = c.FirstName,
+                lastName = c.LastName,
+                email = c.Email,
+                phone = c.Phone,
+                academyId = c.AcademyId,
+                academyName = c.Academy.Name,
+                teamIds = c.Teams.Select(t => t.Id).ToList(),
+                teamNames = c.Teams.Select(t => t.Name).ToList(),
+            }));
+        }).RequireAuthorization("RequireAdministratorRole");
+
+        app.MapGet("/api/coaches/{coachId:guid}", async (Guid coachId, ApplicationDbContext db) =>
+        {
+            var coach = await db.Coaches
+                .Include(c => c.Academy)
+                .Include(c => c.Teams)
+                .FirstOrDefaultAsync(c => c.Id == coachId);
+
+            if (coach is null)
+            {
+                return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            return Results.Ok(new
+            {
+                id = coach.Id,
+                firstName = coach.FirstName,
+                lastName = coach.LastName,
+                email = coach.Email,
+                phone = coach.Phone,
+                academyId = coach.AcademyId,
+                academyName = coach.Academy.Name,
+                teamIds = coach.Teams.Select(t => t.Id).ToList(),
+                teamNames = coach.Teams.Select(t => t.Name).ToList(),
+            });
+        }).RequireAuthorization("RequireAdministratorRole");
+
+        app.MapPost("/api/coaches", async (CreateCoachRequest request, ApplicationDbContext db) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
+            {
+                return Results.BadRequest(new { message = "First name and last name are required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Email))
+            {
+                return Results.BadRequest(new { message = "Email is required." });
+            }
+
+            if (request.AcademyId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Academy is required." });
+            }
+
+            var academy = await db.Academies.FindAsync(request.AcademyId);
+            if (academy is null)
+            {
+                return Results.NotFound(new { message = "Academy was not found." });
+            }
+
+            var emailExists = await db.Coaches.AnyAsync(c => c.Email == request.Email);
+            if (emailExists)
+            {
+                return Results.Conflict(new { message = "A coach with this email already exists." });
+            }
+
+            var coach = new Coach
+            {
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                Email = request.Email.Trim(),
+                Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+                Academy = academy,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            db.Coaches.Add(coach);
+            await db.SaveChangesAsync();
+
+            return Results.Created($"/api/coaches/{coach.Id}", new
+            {
+                id = coach.Id,
+                firstName = coach.FirstName,
+                lastName = coach.LastName,
+                email = coach.Email,
+                phone = coach.Phone,
+                academyId = coach.AcademyId,
+                academyName = academy.Name,
+            });
+        }).RequireAuthorization("RequireAdministratorRole");
+
+        app.MapPut("/api/coaches/{coachId:guid}", async (Guid coachId, UpdateCoachRequest request, ApplicationDbContext db) =>
+        {
+            var coach = await db.Coaches
+                .Include(c => c.Academy)
+                .Include(c => c.Teams)
+                .FirstOrDefaultAsync(c => c.Id == coachId);
+
+            if (coach is null)
+            {
+                return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
+            {
+                return Results.BadRequest(new { message = "First name and last name are required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Email))
+            {
+                return Results.BadRequest(new { message = "Email is required." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Email) && request.Email.Trim() != coach.Email)
+            {
+                var emailExists = await db.Coaches.AnyAsync(c => c.Id != coachId && c.Email == request.Email.Trim());
+                if (emailExists)
+                {
+                    return Results.Conflict(new { message = "A coach with this email already exists." });
+                }
+            }
+
+            if (request.AcademyId.HasValue && request.AcademyId.Value != Guid.Empty)
+            {
+                var academy = await db.Academies.FindAsync(request.AcademyId.Value);
+                if (academy is null)
+                {
+                    return Results.NotFound(new { message = "Academy was not found." });
+                }
+
+                if (coach.Teams.Any(t => t.AcademyId != academy.Id))
+                {
+                    return Results.BadRequest(new { message = "Coach cannot be moved to a different academy while assigned to a team from another academy." });
+                }
+
+                coach.Academy = academy;
+            }
+
+            coach.FirstName = request.FirstName.Trim();
+            coach.LastName = request.LastName.Trim();
+            coach.Email = request.Email.Trim();
+            coach.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                id = coach.Id,
+                firstName = coach.FirstName,
+                lastName = coach.LastName,
+                email = coach.Email,
+                phone = coach.Phone,
+                academyId = coach.AcademyId,
+                academyName = coach.Academy.Name,
+                teamIds = coach.Teams.Select(t => t.Id).ToList(),
+                teamNames = coach.Teams.Select(t => t.Name).ToList(),
+            });
+        }).RequireAuthorization("RequireAdministratorRole");
+
+        app.MapPost("/api/coaches/{coachId:guid}/academy", async (Guid coachId, AssignAcademyRequest request, ApplicationDbContext db) =>
+        {
+            if (request.AcademyId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Academy is required." });
+            }
+
+            var coach = await db.Coaches
+                .Include(c => c.Academy)
+                .Include(c => c.Teams)
+                .FirstOrDefaultAsync(c => c.Id == coachId);
+
+            if (coach is null)
+            {
+                return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            var academy = await db.Academies.FindAsync(request.AcademyId);
+            if (academy is null)
+            {
+                return Results.NotFound(new { message = "Academy was not found." });
+            }
+
+            if (coach.Teams.Any(t => t.AcademyId != academy.Id))
+            {
+                return Results.BadRequest(new { message = "Coach cannot be assigned to a different academy while still assigned to a team from another academy." });
+            }
+
+            coach.Academy = academy;
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                id = coach.Id,
+                academyId = coach.AcademyId,
+                academyName = coach.Academy.Name,
+            });
+        }).RequireAuthorization("RequireAdministratorRole");
+
+        app.MapPost("/api/coaches/{coachId:guid}/team", async (Guid coachId, AssignTeamRequest request, ApplicationDbContext db) =>
+        {
+            if (request.TeamId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Team is required." });
+            }
+
+            var coach = await db.Coaches
+                .Include(c => c.Academy)
+                .Include(c => c.Teams)
+                .FirstOrDefaultAsync(c => c.Id == coachId);
+
+            if (coach is null)
+            {
+                return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            if (coach.AcademyId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Coach must be assigned to an academy before assigning a team." });
+            }
+
+            var team = await db.Teams
+                .Include(t => t.Academy)
+                .Include(t => t.Coach)
+                .FirstOrDefaultAsync(t => t.Id == request.TeamId);
+
+            if (team is null)
+            {
+                return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            if (team.AcademyId != coach.AcademyId)
+            {
+                return Results.BadRequest(new { message = "Coach must belong to the same academy as the team." });
+            }
+
+            team.Coach = coach;
+            if (!coach.Teams.Any(t => t.Id == team.Id))
+            {
+                coach.Teams.Add(team);
+            }
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                coachId = coach.Id,
+                teamId = team.Id,
+                teamName = team.Name,
+                academyId = coach.AcademyId,
+            });
+        }).RequireAuthorization("RequireAdministratorRole");
+
         app.MapGet("/api/training/sessions", async (ApplicationDbContext db, Guid? teamId) =>
         {
             var query = db.TrainingSessions
@@ -596,6 +860,24 @@ public class Program
 
         app.Run();
     }
+
+    private sealed record CreateCoachRequest(
+        string FirstName,
+        string LastName,
+        string Email,
+        string? Phone,
+        Guid AcademyId);
+
+    private sealed record UpdateCoachRequest(
+        string FirstName,
+        string LastName,
+        string Email,
+        string? Phone,
+        Guid? AcademyId);
+
+    private sealed record AssignAcademyRequest(Guid AcademyId);
+
+    private sealed record AssignTeamRequest(Guid TeamId);
 
     private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager)
     {
