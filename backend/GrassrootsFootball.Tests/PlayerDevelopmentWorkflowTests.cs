@@ -231,6 +231,56 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     }
 
     [Fact]
+    public async Task Administrator_Without_Coach_Record_Cannot_Assign_Arbitrary_Academy_Coach()
+    {
+        var adminUser = await RegisterAndLoginAsync("Administrator", "admin.nocoach@example.com");
+        var academy = await SeedAcademyAsync("Admin Coach Safety Academy");
+        var academyCoach = await SeedCoachAsync(academy.Id, "Coach", "Academy", "academy.coach@example.com");
+        var team = await SeedTeamAsync(academy.Id, academyCoach.Id, "U16 Black");
+        var player = await SeedPlayerAsync(academy.Id, team.Id, "Lethabo", "Mokoena");
+
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminUser.Token);
+
+        var assessmentResponse = await client.PostAsJsonAsync($"/api/players/{player.Id}/assessments", new
+        {
+            assessmentDate = DateTime.UtcNow,
+            category = "Technical",
+            area = "Passing",
+            score = 74,
+            notes = "Should be rejected for no coach identity"
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, assessmentResponse.StatusCode);
+
+        var goalResponse = await client.PostAsJsonAsync($"/api/players/{player.Id}/development-goals", new
+        {
+            title = "Passing accuracy",
+            description = "Improve passing under pressure.",
+            category = "Technical",
+            currentValue = 52,
+            targetValue = 80,
+            deadline = DateTime.UtcNow.AddMonths(2),
+            status = "Active",
+            coachNotes = "Should be rejected for no coach identity"
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, goalResponse.StatusCode);
+
+        var listAssessments = await client.GetAsync($"/api/players/{player.Id}/assessments");
+        Assert.Equal(HttpStatusCode.OK, listAssessments.StatusCode);
+        var assessments = await listAssessments.Content.ReadFromJsonAsync<List<PlayerAssessmentResponse>>();
+        Assert.NotNull(assessments);
+        Assert.Empty(assessments!);
+
+        var listGoals = await client.GetAsync($"/api/players/{player.Id}/development-goals");
+        Assert.Equal(HttpStatusCode.OK, listGoals.StatusCode);
+        var goals = await listGoals.Content.ReadFromJsonAsync<List<PlayerDevelopmentGoalResponse>>();
+        Assert.NotNull(goals);
+        Assert.Empty(goals!);
+    }
+
+    [Fact]
     public async Task Authorized_Coach_Can_Create_And_Update_Development_Goal()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.goal@example.com");
