@@ -4,6 +4,31 @@ export interface ApiHealthResponse {
   environment?: string;
 }
 
+export type AttendanceStatus = 'Present' | 'Absent' | 'Excused';
+
+export interface TrainingSessionSummary {
+  id: string;
+  teamId: string;
+  teamName: string;
+  coachId?: string;
+  coachName?: string;
+  sessionDate: string;
+  startTime: string;
+  durationMinutes: number;
+  focus: string;
+  notes?: string;
+  attendanceRate: number;
+  totalPlayers: number;
+}
+
+export interface TrainingAttendanceRow {
+  id: string;
+  playerId: string;
+  playerName: string;
+  status: AttendanceStatus;
+  notes?: string;
+}
+
 export interface ApiOverviewResponse {
   academyCount: number;
   teamCount: number;

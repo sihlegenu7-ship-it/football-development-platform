@@ -1,9 +1,28 @@
-import type { ApiHealthResponse, ApiOverviewResponse, PlayerSummary } from '~/types/api';
+import type { ApiHealthResponse, TrainingAttendanceRow, TrainingSessionSummary } from '~/types/api';
 
 export async function fetchApiHealth(): Promise<ApiHealthResponse> {
   const { apiBaseUrl } = useBackendConfig();
 
   return await $fetch<ApiHealthResponse>(`${apiBaseUrl}/health`, {
+    method: 'GET',
+    retry: 0,
+  });
+}
+
+export async function fetchTrainingSessions(teamId?: string): Promise<TrainingSessionSummary[]> {
+  const { apiBaseUrl } = useBackendConfig();
+  const query = teamId ? `?teamId=${teamId}` : '';
+
+  return await $fetch<TrainingSessionSummary[]>(`${apiBaseUrl}/api/training/sessions${query}`, {
+    method: 'GET',
+    retry: 0,
+  });
+}
+
+export async function fetchTrainingAttendance(sessionId: string): Promise<TrainingAttendanceRow[]> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<TrainingAttendanceRow[]>(`${apiBaseUrl}/api/training/${sessionId}/attendance`, {
     method: 'GET',
     retry: 0,
   });

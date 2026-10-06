@@ -1,56 +1,27 @@
 <script setup lang="ts">
-const attendanceSummary = [
-  { label: 'Sessions this week', value: '4', note: 'Across 3 teams' },
-  { label: 'Average attendance', value: '91%', note: '+4% vs last week' },
-  { label: 'Players present', value: '28', note: 'Out of 32' },
-  { label: 'Excused absences', value: '3', note: 'Awaiting review' },
-];
+import { fetchTrainingSessions } from '~/services/apiService';
 
-const upcomingSessions = [
-  {
-    title: 'Technical passing patterns',
-    team: 'U15 Blue',
-    day: 'Monday',
-    time: '17:30',
-    focus: 'Passing under pressure',
-    coach: 'Coach Lewis',
-  },
-  {
-    title: 'Transition play',
-    team: 'U17 Gold',
-    day: 'Tuesday',
-    time: '18:00',
-    focus: 'Pressing and counter attack',
-    coach: 'Coach Mpho',
-  },
-  {
-    title: 'Decision-making drill',
-    team: 'U13 Red',
-    day: 'Wednesday',
-    time: '17:00',
-    focus: 'When to play forward',
-    coach: 'Coach Ramos',
-  },
-  {
-    title: 'Finishing practice',
-    team: 'U15 Gold',
-    day: 'Thursday',
-    time: '18:30',
-    focus: 'Composed finishing',
-    coach: 'Coach Moyo',
-  },
-];
+const { data: sessions, pending, error } = await useAsyncData('training-sessions', () => fetchTrainingSessions());
 
-const attendanceRows = [
-  { player: 'Liam Smith', team: 'U15 Blue', status: 'Present', note: 'Excellent passing rhythm' },
-  { player: 'Joshua Nkosi', team: 'U15 Gold', status: 'Present', note: 'High pressing intensity' },
-  { player: 'Aiden Morel', team: 'U17 Gold', status: 'Absent', note: 'School commitment' },
-  { player: 'Mpho Dlamini', team: 'U13 Red', status: 'Excused', note: 'Medical appointment' },
-  { player: 'Daniel Sibanda', team: 'U15 Blue', status: 'Present', note: 'Strong carry-through play' },
-  { player: 'Thabo Mokoena', team: 'U13 Red', status: 'Present', note: 'Good midfield scanning' },
-];
+const attendanceSummary = computed(() => {
+  if (!sessions.value || sessions.value.length === 0) {
+    return [
+      { label: 'Sessions this week', value: '0', note: 'No sessions yet' },
+      { label: 'Average attendance', value: '0%', note: 'Waiting for data' },
+      { label: 'Players present', value: '0', note: 'No records yet' },
+      { label: 'Excused absences', value: '0', note: 'No records yet' },
+    ];
+  }
 
-const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-');
+  const avg = sessions.value.reduce((sum, session) => sum + session.attendanceRate, 0) / sessions.value.length;
+
+  return [
+    { label: 'Sessions this week', value: String(sessions.value.length), note: 'Across active teams' },
+    { label: 'Average attendance', value: `${avg.toFixed(0)}%`, note: 'Calculated from sessions' },
+    { label: 'Players present', value: String(sessions.value.reduce((sum, session) => sum + session.totalPlayers, 0)), note: 'Current sample size' },
+    { label: 'Excused absences', value: '0', note: 'Awaiting attendance inputs' },
+  ];
+});
 </script>
 
 <template>
@@ -62,87 +33,51 @@ const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-'
     <NuxtLink to="/" class="secondary-action">Back to dashboard</NuxtLink>
   </section>
 
-  <section class="stats-grid">
-    <article v-for="item in attendanceSummary" :key="item.label" class="stat-card">
-      <span>{{ item.label }}</span>
-      <strong>{{ item.value }}</strong>
-      <small>{{ item.note }}</small>
-    </article>
-  </section>
+  <div v-if="pending" class="loading">Loading training data...</div>
+  <div v-else-if="error" class="error">Unable to load training data.</div>
 
-  <section class="content-grid">
-    <article class="panel">
+  <template v-else>
+    <section class="stats-grid">
+      <article v-for="item in attendanceSummary" :key="item.label" class="stat-card">
+        <span>{{ item.label }}</span>
+        <strong>{{ item.value }}</strong>
+        <small>{{ item.note }}</small>
+      </article>
+    </section>
+
+    <section class="panel">
       <div class="panel-header">
         <h2>Upcoming training sessions</h2>
-        <button type="button" class="link-button">Schedule</button>
       </div>
 
-      <div class="session-list">
-        <div v-for="session in upcomingSessions" :key="session.title" class="session-card">
+      <div v-if="sessions?.length" class="session-list">
+        <div v-for="session in sessions" :key="session.id" class="session-card">
           <div class="session-head">
             <div>
-              <strong>{{ session.title }}</strong>
-              <span>{{ session.team }}</span>
+              <strong>{{ session.focus }}</strong>
+              <span>{{ session.teamName }}</span>
             </div>
-            <span class="chip">{{ session.day }}</span>
+            <span class="chip">{{ new Date(session.sessionDate).toLocaleDateString() }}</span>
           </div>
+
           <div class="session-meta">
-            <span>{{ session.time }}</span>
-            <span>{{ session.coach }}</span>
+            <span>{{ session.startTime }}</span>
+            <span>{{ session.durationMinutes }} mins</span>
+            <span>{{ session.coachName || 'Coach unassigned' }}</span>
           </div>
-          <p>{{ session.focus }}</p>
+
+          <p>{{ session.notes || 'No notes recorded.' }}</p>
+          <div class="attendance-rate">
+            Attendance: <strong>{{ session.attendanceRate }}%</strong>
+          </div>
         </div>
       </div>
-    </article>
 
-    <article class="panel">
-      <div class="panel-header">
-        <h2>Attendance snapshot</h2>
-        <button type="button" class="link-button">Export</button>
+      <div v-else class="empty-state">
+        No training sessions have been created yet.
       </div>
-
-      <div class="summary-metric">
-        <strong>91%</strong>
-        <span>Attendance rate</span>
-      </div>
-
-      <ul class="legend-list">
-        <li><span class="dot present" /> Present</li>
-        <li><span class="dot absent" /> Absent</li>
-        <li><span class="dot excused" /> Excused</li>
-      </ul>
-    </article>
-  </section>
-
-  <section class="panel table-panel">
-    <div class="panel-header">
-      <h2>Latest attendance</h2>
-      <button type="button" class="link-button">Review all</button>
-    </div>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Player</th>
-            <th>Team</th>
-            <th>Status</th>
-            <th>Notes</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in attendanceRows" :key="row.player">
-            <td>{{ row.player }}</td>
-            <td>{{ row.team }}</td>
-            <td>
-              <span class="status-pill" :class="statusClass(row.status)">{{ row.status }}</span>
-            </td>
-            <td>{{ row.note }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+    </section>
+  </template>
 </template>
 
 <style scoped>
@@ -169,36 +104,20 @@ h1 {
   font-size: clamp(2.1rem, 5vw, 3rem);
 }
 
-.secondary-action,
-.link-button {
+.secondary-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 0;
-  border-radius: 0.8rem;
-  font-weight: 700;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.secondary-action {
   padding: 0.8rem 1rem;
+  border-radius: 0.8rem;
   background: rgba(148, 163, 184, 0.08);
   color: #e2e8f0;
-}
-
-.link-button {
-  background: transparent;
-  color: #86efac;
-}
-
-.stats-grid,
-.content-grid {
-  display: grid;
-  gap: 1.25rem;
+  text-decoration: none;
 }
 
 .stats-grid {
+  display: grid;
+  gap: 1.25rem;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   margin-bottom: 1.5rem;
 }
@@ -227,20 +146,11 @@ h1 {
   font-size: 2rem;
 }
 
-.content-grid {
-  grid-template-columns: 1.5fr 0.75fr;
-  margin-bottom: 1.5rem;
-}
-
 .panel {
   padding: 1.25rem;
 }
 
 .panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
   margin-bottom: 1rem;
 }
 
@@ -258,159 +168,43 @@ h1 {
   display: grid;
   gap: 0.55rem;
   padding: 1rem;
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 0.9rem;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.55);
 }
 
-.session-head {
+.session-head,
+.session-meta {
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   gap: 0.75rem;
-}
-
-.session-head strong,
-.session-head span,
-.session-meta,
-.session-card p {
-  color: #e2e8f0;
-}
-
-.session-head span,
-.session-meta,
-.session-card p {
-  font-size: 0.9rem;
 }
 
 .session-head strong {
-  display: block;
-  margin-bottom: 0.2rem;
+  color: #f8fafc;
 }
 
-.session-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
+.session-head span,
+.session-meta span,
+.attendance-rate,
+.empty-state,
+.loading,
+.error {
   color: #cbd5e1;
 }
 
 .chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   padding: 0.35rem 0.6rem;
-  border-radius: 9999px;
-  background: rgba(34, 197, 94, 0.12);
+  border-radius: 999px;
+  background: rgba(134, 239, 172, 0.15);
   color: #86efac;
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
-.summary-metric {
-  display: grid;
-  gap: 0.2rem;
-  padding: 0.75rem 0 1rem;
-}
-
-.summary-metric strong {
-  font-size: 2.1rem;
-  color: #f8fafc;
-}
-
-.summary-metric span,
-.legend-list {
-  color: #cbd5e1;
-}
-
-.legend-list {
-  list-style: none;
-  display: grid;
-  gap: 0.75rem;
-  padding: 0;
-  margin: 0;
-}
-
-.legend-list li {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.dot {
-  width: 0.7rem;
-  height: 0.7rem;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.dot.present { background: #22c55e; }
-.dot.absent { background: #f87171; }
-.dot.excused { background: #fbbf24; }
-
-.table-panel {
-  overflow: hidden;
-}
-
-.table-wrap {
-  overflow-x: auto;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-th,
-td {
-  padding: 0.9rem 0.75rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-  text-align: left;
-  vertical-align: middle;
-  color: #e2e8f0;
-}
-
-th {
-  color: #94a3b8;
   font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.35rem 0.7rem;
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
-.status-pill.present {
-  background: rgba(34, 197, 94, 0.14);
-  color: #86efac;
-}
-
-.status-pill.absent {
-  background: rgba(248, 113, 113, 0.12);
-  color: #fca5a5;
-}
-
-.status-pill.excused {
-  background: rgba(251, 191, 36, 0.14);
-  color: #fcd34d;
-}
-
-@media (max-width: 760px) {
-  .page-header,
-  .content-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-
-  .secondary-action {
-    width: 100%;
-  }
+.empty-state,
+.loading,
+.error {
+  padding: 1rem 0;
 }
 </style>

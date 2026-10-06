@@ -204,6 +204,167 @@ public class Program
             }));
         }).AllowAnonymous();
 
+        app.MapGet("/api/training/sessions", async (ApplicationDbContext db, Guid? teamId) =>
+        {
+            var query = db.TrainingSessions
+                .Include(ts => ts.Team)
+                .Include(ts => ts.Coach)
+                .Include(ts => ts.Attendance)
+                .ThenInclude(a => a.Player)
+                .AsQueryable();
+
+            if (teamId.HasValue)
+            {
+                query = query.Where(ts => ts.TeamId == teamId.Value);
+            }
+
+            var sessions = await query
+                .OrderByDescending(ts => ts.SessionDate)
+                .ToListAsync();
+
+            var response = sessions.Select(ts =>
+            {
+                var attendance = ts.Attendance.ToList();
+                var total = attendance.Count;
+                var present = attendance.Count(a => a.Status == AttendanceStatus.Present);
+                var attendanceRate = total == 0 ? 0 : Math.Round((double)present / total * 100, 1);
+
+                return new
+                {
+                    id = ts.Id,
+                    teamId = ts.TeamId,
+                    teamName = ts.Team.Name,
+                    coachId = ts.CoachId,
+                    coachName = ts.Coach != null ? $"{ts.Coach.FirstName} {ts.Coach.LastName}" : null,
+                    sessionDate = ts.SessionDate,
+                    startTime = ts.StartTime.ToString(@"hh\:mm"),
+                    durationMinutes = ts.DurationMinutes,
+                    focus = ts.Focus,
+                    notes = ts.Notes,
+                    attendanceRate,
+                    totalPlayers = total,
+                };
+            });
+
+            return Results.Ok(response);
+        }).AllowAnonymous();
+
+        app.MapPost("/api/training/sessions", async (CreateTrainingSessionRequest request, ApplicationDbContext db) =>
+        {
+            var team = await db.Teams.FindAsync(request.TeamId);
+            if (team is null)
+            {
+                return Results.BadRequest(new { message = "Team was not found." });
+            }
+
+            var session = new TrainingSession
+            {
+                Team = team,
+                SessionDate = request.SessionDate,
+                StartTime = request.StartTime,
+                DurationMinutes = request.DurationMinutes,
+                Focus = request.Focus,
+                Notes = request.Notes,
+                CreatedAt = DateTime.UtcNow,
+            };
+
+            if (request.CoachId.HasValue)
+            {
+                var coach = await db.Coaches.FindAsync(request.CoachId.Value);
+                if (coach is not null)
+                {
+                    session.Coach = coach;
+                }
+            }
+
+            db.TrainingSessions.Add(session);
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                id = session.Id,
+                teamId = session.TeamId,
+                coachId = session.CoachId,
+                sessionDate = session.SessionDate,
+                startTime = session.StartTime.ToString(@"hh\:mm"),
+                durationMinutes = session.DurationMinutes,
+                focus = session.Focus,
+                notes = session.Notes,
+            });
+        }).AllowAnonymous();
+
+        app.MapGet("/api/training/{sessionId:guid}/attendance", async (Guid sessionId, ApplicationDbContext db) =>
+        {
+            var session = await db.TrainingSessions
+                .Include(ts => ts.Attendance)
+                .ThenInclude(a => a.Player)
+                .FirstOrDefaultAsync(ts => ts.Id == sessionId);
+
+            if (session is null)
+            {
+                return Results.NotFound(new { message = "Training session was not found." });
+            }
+
+            var rows = session.Attendance
+                .OrderBy(a => a.Player.LastName)
+                .ThenBy(a => a.Player.FirstName)
+                .Select(a => new
+                {
+                    id = a.Id,
+                    playerId = a.PlayerId,
+                    playerName = $"{a.Player.FirstName} {a.Player.LastName}",
+                    status = a.Status.ToString(),
+                    notes = a.Notes,
+                });
+
+            return Results.Ok(rows);
+        }).AllowAnonymous();
+
+        app.MapPost("/api/training/attendance", async (SaveTrainingAttendanceRequest request, ApplicationDbContext db) =>
+        {
+            var session = await db.TrainingSessions
+                .Include(ts => ts.Attendance)
+                .FirstOrDefaultAsync(ts => ts.Id == request.SessionId);
+
+            if (session is null)
+            {
+                return Results.NotFound(new { message = "Training session was not found." });
+            }
+
+            var player = await db.Players.FindAsync(request.PlayerId);
+            if (player is null)
+            {
+                return Results.BadRequest(new { message = "Player was not found." });
+            }
+
+            var existing = session.Attendance.FirstOrDefault(a => a.PlayerId == request.PlayerId);
+            if (existing is not null)
+            {
+                existing.Status = request.Status;
+                existing.Notes = request.Notes;
+                existing.RecordedAt = DateTime.UtcNow;
+            }
+            else
+            {
+                session.Attendance.Add(new TrainingAttendance
+                {
+                    Player = player,
+                    Status = request.Status,
+                    Notes = request.Notes,
+                    RecordedAt = DateTime.UtcNow,
+                });
+            }
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                sessionId = session.Id,
+                playerId = player.Id,
+                status = request.Status.ToString(),
+            });
+        }).AllowAnonymous();
+
         app.MapGroup("/api/auth")
             .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
             {
@@ -361,11 +522,35 @@ public class Program
             CreatedAt = DateTime.UtcNow
         };
 
+        var trainingSession = new TrainingSession
+        {
+            Team = team,
+            Coach = coach,
+            SessionDate = DateTime.UtcNow.AddDays(1),
+            StartTime = TimeSpan.FromHours(17) + TimeSpan.FromMinutes(30),
+            DurationMinutes = 60,
+            Focus = "Passing under pressure",
+            Notes = "Technical passing and receiving with quick support angles.",
+            CreatedAt = DateTime.UtcNow,
+        };
+
+        var attendance = new TrainingAttendance
+        {
+            TrainingSession = trainingSession,
+            Player = players[0],
+            Status = AttendanceStatus.Present,
+            Notes = "Excellent first-touch receive and pass selection.",
+            RecordedAt = DateTime.UtcNow,
+        };
+
+        trainingSession.Attendance.Add(attendance);
+
         db.Academies.Add(academy);
         db.Coaches.Add(coach);
         db.Teams.Add(team);
         db.Players.AddRange(players);
         db.Matches.Add(match);
+        db.TrainingSessions.Add(trainingSession);
         await db.SaveChangesAsync();
 
         var adminEmail = "admin@grassroots.local";
@@ -414,4 +599,19 @@ public class Program
     private sealed record RegisterRequest(string Email, string Password, string Role = "Coach");
 
     private sealed record LoginRequest(string Email, string Password);
+
+    private sealed record CreateTrainingSessionRequest(
+        Guid TeamId,
+        Guid? CoachId,
+        DateTime SessionDate,
+        TimeSpan StartTime,
+        int DurationMinutes,
+        string Focus,
+        string? Notes);
+
+    private sealed record SaveTrainingAttendanceRequest(
+        Guid SessionId,
+        Guid PlayerId,
+        AttendanceStatus Status,
+        string? Notes);
 }
