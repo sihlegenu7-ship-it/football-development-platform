@@ -1,6 +1,7 @@
 import type {
   ApiHealthResponse,
   AttendanceStatisticsSummary,
+  PlayerProfileResponse,
   TrainingAttendanceRow,
   TrainingSessionSummary,
 } from '~/types/api';
@@ -64,6 +65,15 @@ export async function fetchPlayers(): Promise<PlayerSummary[]> {
   const { apiBaseUrl } = useBackendConfig();
 
   return await $fetch<PlayerSummary[]>(`${apiBaseUrl}/api/players`, {
+    method: 'GET',
+    retry: 0,
+  });
+}
+
+export async function fetchPlayerProfile(playerId: string): Promise<PlayerProfileResponse> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<PlayerProfileResponse>(`${apiBaseUrl}/api/players/${playerId}/profile`, {
     method: 'GET',
     retry: 0,
   });

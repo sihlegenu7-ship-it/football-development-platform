@@ -1,208 +1,168 @@
 <script setup lang="ts">
+import type { PlayerProfileResponse } from '~/types/api';
+import { fetchPlayerProfile } from '~/services/apiService';
+
 const route = useRoute();
-const playerId = Number(route.params.id);
+const playerId = computed(() => String(route.params.id ?? ''));
 
-const players = [
+const { data: profileData, pending, error } = await useAsyncData<PlayerProfileResponse>(
+  `player-profile-${playerId.value}`,
+  () => fetchPlayerProfile(playerId.value),
   {
-    id: 1,
-    name: 'Liam Smith',
-    age: 15,
-    team: 'U15 Blue',
-    position: 'Central Midfielder',
-    preferredFoot: 'Right',
-    joinDate: '2024-04-02',
-    attendance: 95,
-    status: 'On track',
-    progress: 82,
-    recentAssessment: 'Strong passing tempo and good decision-making under pressure.',
-    developmentSummary: 'Consistent with the team setup and improving in game control.',
+    watch: [playerId],
   },
-  {
-    id: 2,
-    name: 'Joshua Nkosi',
-    age: 14,
-    team: 'U15 Gold',
-    position: 'Right Winger',
-    preferredFoot: 'Right',
-    joinDate: '2023-09-12',
-    attendance: 90,
-    status: 'Improving',
-    progress: 74,
-    recentAssessment: 'Increased work rate in transition moments and wider pressing actions.',
-    developmentSummary: 'Now more aggressive in attacking movement and recovery work.',
-  },
-  {
-    id: 3,
-    name: 'Aiden Morel',
-    age: 16,
-    team: 'U17 Gold',
-    position: 'Centre Back',
-    preferredFoot: 'Left',
-    joinDate: '2022-11-18',
-    attendance: 88,
-    status: 'Focus area',
-    progress: 68,
-    recentAssessment: 'Needs more composure when defending in crowded spaces.',
-    developmentSummary: 'Good positional awareness but still working on defensive timing.',
-  },
-  {
-    id: 4,
-    name: 'Mpho Dlamini',
-    age: 13,
-    team: 'U13 Red',
-    position: 'Striker',
-    preferredFoot: 'Right',
-    joinDate: '2024-06-07',
-    attendance: 97,
-    status: 'On track',
-    progress: 89,
-    recentAssessment: 'Excellent finishing rhythm and willingness to press the back line.',
-    developmentSummary: 'High-energy striker profile with strong attacking intent.',
-  },
-];
+);
 
-const player = computed(() => players.find((item) => item.id === playerId) ?? players[0]);
-
-const developmentHistory = [
-  { label: 'Technical', value: 76 },
-  { label: 'Tactical', value: 71 },
-  { label: 'Physical', value: 83 },
-  { label: 'Mental', value: 79 },
-];
-
-const developmentGoals = [
-  { name: 'First touch control', current: 72, target: 85 },
-  { name: 'Pressing intensity', current: 64, target: 80 },
-  { name: 'Decision-making', current: 78, target: 88 },
-];
-
-const recentMatches = [
-  { opponent: 'Harbour City', result: 'Win 3-1', minutes: '90 mins' },
-  { opponent: 'Atlantic FC', result: 'Draw 2-2', minutes: '78 mins' },
-  { opponent: 'City Rangers', result: 'Loss 1-2', minutes: '90 mins' },
-];
-
+const player = computed(() => profileData.value ?? null);
 const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-');
+const formatDate = (value?: string | null) => {
+  if (!value) {
+    return 'Not recorded';
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+};
 </script>
 
 <template>
-  <section class="page-header">
-    <div>
-      <p class="eyebrow">Player profile</p>
-      <h1>{{ player.name }}</h1>
-    </div>
-    <div class="header-actions">
-      <NuxtLink to="/players" class="secondary-action">Back to players</NuxtLink>
-      <NuxtLink to="/" class="primary-action">Dashboard</NuxtLink>
-    </div>
+  <section v-if="pending" class="panel empty-state">
+    <p>Loading player profile…</p>
   </section>
 
-  <section class="overview-grid">
-    <article class="panel hero-panel">
-      <div class="identity-block">
-        <div class="avatar">{{ player.name.split(' ').map((part) => part[0]).slice(0, 2).join('') }}</div>
-        <div>
-          <p class="meta-label">Current team</p>
-          <h2>{{ player.team }}</h2>
-          <span class="status-pill" :class="statusClass(player.status)">{{ player.status }}</span>
-        </div>
-      </div>
-
-      <div class="summary-grid">
-        <div>
-          <label>Age</label>
-          <strong>{{ player.age }}</strong>
-        </div>
-        <div>
-          <label>Position</label>
-          <strong>{{ player.position }}</strong>
-        </div>
-        <div>
-          <label>Preferred foot</label>
-          <strong>{{ player.preferredFoot }}</strong>
-        </div>
-        <div>
-          <label>Joined</label>
-          <strong>{{ player.joinDate }}</strong>
-        </div>
-      </div>
-    </article>
-
-    <article class="panel summary-panel">
-      <div class="panel-header">
-        <h2>Development summary</h2>
-      </div>
-      <p>{{ player.developmentSummary }}</p>
-      <div class="progress-row">
-        <span>Progress</span>
-        <strong>{{ player.progress }}%</strong>
-      </div>
-      <div class="progress-bar">
-        <span :style="{ width: `${player.progress}%` }" />
-      </div>
-    </article>
+  <section v-else-if="error || !player" class="panel empty-state">
+    <p>Unable to load this player profile.</p>
   </section>
 
-  <section class="content-grid">
-    <article class="panel">
-      <div class="panel-header">
-        <h2>Assessment history</h2>
+  <div v-else>
+    <section class="page-header">
+      <div>
+        <p class="eyebrow">Player profile</p>
+        <h1>{{ player.name }}</h1>
       </div>
+      <div class="header-actions">
+        <NuxtLink to="/players" class="secondary-action">Back to players</NuxtLink>
+        <NuxtLink to="/" class="primary-action">Dashboard</NuxtLink>
+      </div>
+    </section>
 
-      <div class="history-list">
-        <div v-for="item in developmentHistory" :key="item.label" class="history-item">
-          <div class="history-label-row">
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}/100</strong>
+    <section class="overview-grid">
+      <article class="panel hero-panel">
+        <div class="identity-block">
+          <div class="avatar">{{ player.name.split(' ').map((part) => part[0]).slice(0, 2).join('') }}</div>
+          <div>
+            <p class="meta-label">Current team</p>
+            <h2>{{ player.teamName }}</h2>
+            <span class="status-pill" :class="statusClass(player.status)">{{ player.status }}</span>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div>
+            <label>Age</label>
+            <strong>{{ player.age }}</strong>
+          </div>
+          <div>
+            <label>Position</label>
+            <strong>{{ player.position }}</strong>
+          </div>
+          <div>
+            <label>Preferred foot</label>
+            <strong>{{ player.preferredFoot || 'Not recorded' }}</strong>
+          </div>
+          <div>
+            <label>Joined</label>
+            <strong>{{ formatDate(player.joinDate) }}</strong>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel summary-panel">
+        <div class="panel-header">
+          <h2>Development summary</h2>
+        </div>
+        <p>{{ player.developmentSummary }}</p>
+        <div class="progress-row">
+          <span>Progress</span>
+          <strong>{{ player.progress }}%</strong>
+        </div>
+        <div class="progress-bar">
+          <span :style="{ width: `${player.progress}%` }" />
+        </div>
+      </article>
+    </section>
+
+    <section class="content-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Assessment history</h2>
+        </div>
+
+        <div class="history-list">
+          <div v-for="item in player.developmentHistory" :key="item.label" class="history-item">
+            <div class="history-label-row">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}/100</strong>
+            </div>
+            <div class="progress-bar small-bar">
+              <span :style="{ width: `${item.value}%` }" />
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Recent assessment</h2>
+        </div>
+        <p class="assessment-text">{{ player.recentAssessment }}</p>
+      </article>
+    </section>
+
+    <section class="content-grid lower-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Development goals</h2>
+        </div>
+
+        <div v-if="player.developmentGoals.length === 0" class="empty-goal-state">
+          No active development goals recorded.
+        </div>
+
+        <div v-for="goal in player.developmentGoals" :key="goal.id" class="goal-item">
+          <div class="goal-head">
+            <strong>{{ goal.title }}</strong>
+            <span>{{ goal.currentValue }}/{{ goal.targetValue }}</span>
           </div>
           <div class="progress-bar small-bar">
-            <span :style="{ width: `${item.value}%` }" />
+            <span :style="{ width: `${goal.progress}%` }" />
           </div>
         </div>
-      </div>
-    </article>
+      </article>
 
-    <article class="panel">
-      <div class="panel-header">
-        <h2>Recent assessment</h2>
-      </div>
-      <p class="assessment-text">{{ player.recentAssessment }}</p>
-    </article>
-  </section>
-
-  <section class="content-grid lower-grid">
-    <article class="panel">
-      <div class="panel-header">
-        <h2>Development goals</h2>
-      </div>
-
-      <div v-for="goal in developmentGoals" :key="goal.name" class="goal-item">
-        <div class="goal-head">
-          <strong>{{ goal.name }}</strong>
-          <span>{{ goal.current }}/{{ goal.target }}</span>
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Recent matches</h2>
         </div>
-        <div class="progress-bar small-bar">
-          <span :style="{ width: `${(goal.current / goal.target) * 100}%` }" />
-        </div>
-      </div>
-    </article>
 
-    <article class="panel">
-      <div class="panel-header">
-        <h2>Recent matches</h2>
-      </div>
+        <ul v-if="player.recentMatches.length > 0" class="match-list">
+          <li v-for="match in player.recentMatches" :key="match.id">
+            <div>
+              <strong>{{ match.opponent }}</strong>
+              <small>{{ match.result }}</small>
+            </div>
+            <span>{{ match.minutesPlayed }} mins</span>
+          </li>
+        </ul>
 
-      <ul class="match-list">
-        <li v-for="match in recentMatches" :key="match.opponent">
-          <div>
-            <strong>{{ match.opponent }}</strong>
-            <small>{{ match.result }}</small>
-          </div>
-          <span>{{ match.minutes }}</span>
-        </li>
-      </ul>
-    </article>
-  </section>
+        <p v-else class="empty-match-state">No recent match records available.</p>
+      </article>
+    </section>
+  </div>
 </template>
 
 <style scoped>
