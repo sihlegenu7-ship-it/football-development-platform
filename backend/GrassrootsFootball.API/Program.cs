@@ -1375,16 +1375,16 @@ public class Program
             return null;
         }
 
-        if (httpContext.User.IsInRole("Administrator"))
-        {
-            return await db.Coaches
-                .Include(c => c.Academy)
-                .FirstOrDefaultAsync(c => c.AcademyId == player.AcademyId);
-        }
-
-        return await db.Coaches
+        var coach = await db.Coaches
             .Include(c => c.Academy)
             .FirstOrDefaultAsync(c => c.Email == email && c.AcademyId == player.AcademyId);
+
+        if (coach is not null)
+        {
+            return coach;
+        }
+
+        return null;
     }
 
     private static object MapAssessment(PlayerAssessment assessment)
