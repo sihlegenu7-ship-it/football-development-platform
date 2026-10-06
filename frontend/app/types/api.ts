@@ -29,6 +29,19 @@ export interface TrainingAttendanceRow {
   notes?: string;
 }
 
+export interface AttendanceStatisticsSummary {
+  playerId?: string;
+  teamId?: string;
+  playerName?: string;
+  teamName?: string;
+  totalSessions: number;
+  totalRecords: number;
+  presentCount: number;
+  absentCount: number;
+  excusedCount: number;
+  attendancePercentage: number;
+}
+
 export interface ApiOverviewResponse {
   academyCount: number;
   teamCount: number;
