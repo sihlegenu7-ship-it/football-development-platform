@@ -95,6 +95,16 @@ public class Program
         builder.Services.AddSwaggerGen();
         builder.Services.AddHealthChecks();
 
+        builder.Services.AddCors(options =>
+        {
+            options.AddPolicy("Frontend", policy =>
+            {
+                policy.WithOrigins("http://localhost:3000");
+                policy.AllowAnyHeader();
+                policy.AllowAnyMethod();
+            });
+        });
+
         var app = builder.Build();
 
         using (var scope = app.Services.CreateScope())
@@ -130,6 +140,7 @@ public class Program
             app.UseSwaggerUI();
         }
 
+        app.UseCors("Frontend");
         app.UseAuthentication();
         app.UseAuthorization();
 

@@ -50,6 +50,32 @@ export interface ApiOverviewResponse {
   generatedAt: string;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  username?: string;
+  roles: string[];
+}
+
+export interface AuthLoginResponse {
+  token: string;
+  expiresAt: string;
+  user: AuthUser;
+}
+
+export interface AuthRegisterRequest {
+  email: string;
+  password: string;
+  role?: string;
+}
+
+export interface AuthRegisterResponse {
+  id: string;
+  email: string;
+  username?: string;
+  role: string;
+}
+
 export interface PlayerSummary {
   id: string;
   firstName: string;

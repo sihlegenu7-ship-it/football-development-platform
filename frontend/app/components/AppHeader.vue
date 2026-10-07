@@ -1,4 +1,7 @@
 <script setup lang="ts">
+const { isAuthenticated, user, role, logout } = useAuth();
+const router = useRouter();
+
 const navigationItems = [
   { label: 'Dashboard', to: '/' },
   { label: 'Academy', to: '/' },
@@ -6,6 +9,19 @@ const navigationItems = [
   { label: 'Training', to: '/training' },
   { label: 'Matches', to: '/matches' },
 ];
+
+const userDisplayName = computed(() => {
+  if (!user.value?.email) {
+    return 'Authenticated user';
+  }
+
+  return user.value.email.split('@')[0];
+});
+
+async function handleLogout() {
+  logout();
+  await router.push('/login');
+}
 </script>
 
 <template>
@@ -17,7 +33,7 @@ const navigationItems = [
       </NuxtLink>
     </div>
 
-    <nav class="nav" aria-label="Main navigation">
+    <nav v-if="isAuthenticated" class="nav" aria-label="Main navigation">
       <NuxtLink
         v-for="item in navigationItems"
         :key="item.label"
@@ -27,6 +43,16 @@ const navigationItems = [
         {{ item.label }}
       </NuxtLink>
     </nav>
+
+    <nav v-else class="nav" aria-label="Authentication navigation">
+      <NuxtLink to="/login" class="nav-link">Login</NuxtLink>
+      <NuxtLink to="/register" class="nav-link">Register</NuxtLink>
+    </nav>
+
+    <div v-if="isAuthenticated" class="user-block">
+      <span class="user-summary">{{ userDisplayName }} · {{ role || 'Coach' }}</span>
+      <button type="button" class="logout-button" @click="handleLogout">Logout</button>
+    </div>
   </header>
 </template>
 
@@ -77,5 +103,25 @@ const navigationItems = [
 
 .nav-link:hover {
   color: #86efac;
+}
+
+.user-block {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.user-summary {
+  color: #e2e8f0;
+  font-size: 0.85rem;
+}
+
+.logout-button {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+  background: transparent;
+  color: #f8fafc;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
 }
 </style>
