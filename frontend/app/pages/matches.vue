@@ -1,60 +1,134 @@
-<script setup lang="ts">
-const summaryCards = [
-  { label: 'Matches this month', value: '12', note: 'Across 4 teams' },
-  { label: 'Wins', value: '7', note: '58% win rate' },
-  { label: 'Goals scored', value: '31', note: '+8 vs last month' },
-  { label: 'Avg. possession', value: '61%', note: 'Team shape improvement' },
-];
+﻿<script setup lang="ts">
+import { createMatch, deleteMatch, fetchMatches, fetchPlayers, fetchTeams, updateMatch } from '~/services/apiService';
+import type { MatchSummary, PlayerSummary, TeamSummary } from '~/types/api';
 
-const upcomingFixtures = [
-  {
-    team: 'U15 Blue',
-    opponent: 'Atlantic FC',
-    date: 'Fri 18 Oct',
-    venue: 'Home',
-    competition: 'League',
-    status: 'Confirmed',
-  },
-  {
-    team: 'U17 Gold',
-    opponent: 'Harbour City',
-    date: 'Tue 22 Oct',
-    venue: 'Away',
-    competition: 'Cup',
-    status: 'Travel booked',
-  },
-  {
-    team: 'U13 Red',
-    opponent: 'City Rangers',
-    date: 'Sat 26 Oct',
-    venue: 'Home',
-    competition: 'League',
-    status: 'Confirmed',
-  },
-  {
-    team: 'U15 Gold',
-    opponent: 'Westfield Academy',
-    date: 'Wed 30 Oct',
-    venue: 'Away',
-    competition: 'Development',
-    status: 'Pending',
-  },
-];
+const { data: matches, pending, error, refresh } = await useAsyncData('matches', () => fetchMatches());
+const { data: teams, pending: teamsPending, error: teamsError } = await useAsyncData('match-teams', () => fetchTeams());
+const { data: players, pending: playersPending, error: playersError } = await useAsyncData('match-players', () => fetchPlayers());
 
-const playerStats = [
-  { player: 'Liam Smith', team: 'U15 Blue', minutes: '360', goals: 5, assists: 3, rating: 8.4 },
-  { player: 'Joshua Nkosi', team: 'U15 Gold', minutes: '315', goals: 4, assists: 4, rating: 8.1 },
-  { player: 'Aiden Morel', team: 'U17 Gold', minutes: '402', goals: 2, assists: 1, rating: 7.6 },
-  { player: 'Mpho Dlamini', team: 'U13 Red', minutes: '330', goals: 6, assists: 2, rating: 8.7 },
-];
+const isSaving = ref(false);
+const saveError = ref<string | null>(null);
+const isDeleting = ref<string | null>(null);
+const showForm = ref(false);
 
-const recentResults = [
-  { team: 'U15 Blue', opponent: 'City Rangers', result: '3-1 win', score: '3-1', note: 'High pressing intensity' },
-  { team: 'U17 Gold', opponent: 'Harbour City', result: '2-2 draw', score: '2-2', note: 'Late equaliser' },
-  { team: 'U13 Red', opponent: 'Northside FC', result: '1-0 win', score: '1-0', note: 'Compact defensive block' },
-];
+const form = reactive({
+  id: '',
+  teamId: '',
+  opponent: '',
+  matchDate: new Date().toISOString().slice(0, 10),
+  competition: 'League',
+  venue: '',
+  result: '',
+  notes: '',
+});
 
-const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-');
+const teamOptions = computed<TeamSummary[]>(() => teams.value ?? []);
+const playerOptions = computed<PlayerSummary[]>(() => players.value ?? []);
+const teamNameLookup = computed<Record<string, string>>(() => Object.fromEntries((teams.value ?? []).map((team) => [team.id, team.name])));
+
+const matchesList = computed(() => matches.value ?? []);
+const summaryCards = computed(() => {
+  const safeMatches = matchesList.value;
+
+  return [
+    { label: 'Total matches', value: String(safeMatches.length), note: 'Recorded fixtures' },
+    { label: 'Upcoming', value: String(safeMatches.filter((match) => new Date(match.matchDate) >= new Date()).length), note: 'Future fixtures' },
+    { label: 'Results logged', value: String(safeMatches.filter((match) => Boolean(match.result && match.result.trim())).length), note: 'Completed fixtures' },
+    { label: 'Registered teams', value: String(new Set(safeMatches.map((match) => match.teamId)).size), note: 'Persisted squads' },
+  ];
+});
+
+const upcomingFixtures = computed(() => matchesList.value.filter((match) => new Date(match.matchDate) >= new Date()).slice(0, 4));
+const recentResults = computed(() => matchesList.value.filter((match) => Boolean(match.result && match.result.trim())).slice(0, 4));
+const selectedTeamPlayers = computed(() => {
+  if (!form.teamId) {
+    return [];
+  }
+
+  return playerOptions.value.filter((player) => player.teamId === form.teamId);
+});
+
+const resetForm = () => {
+  form.id = '';
+  form.teamId = '';
+  form.opponent = '';
+  form.matchDate = new Date().toISOString().slice(0, 10);
+  form.competition = 'League';
+  form.venue = '';
+  form.result = '';
+  form.notes = '';
+  showForm.value = false;
+  saveError.value = null;
+};
+
+const startCreate = () => {
+  resetForm();
+  showForm.value = true;
+};
+
+const startEdit = (match: MatchSummary) => {
+  form.id = match.id;
+  form.teamId = match.teamId;
+  form.opponent = match.opponent;
+  form.matchDate = new Date(match.matchDate).toISOString().slice(0, 10);
+  form.competition = match.competition;
+  form.venue = match.venue ?? '';
+  form.result = match.result ?? '';
+  form.notes = match.notes ?? '';
+  showForm.value = true;
+  saveError.value = null;
+};
+
+const submitMatch = async () => {
+  if (!form.teamId || !form.opponent.trim() || !form.competition.trim() || !form.matchDate) {
+    saveError.value = 'Team, opponent, competition, and match date are required.';
+    return;
+  }
+
+  isSaving.value = true;
+  saveError.value = null;
+
+  try {
+    const payload = {
+      teamId: form.teamId,
+      opponent: form.opponent.trim(),
+      matchDate: new Date(`${form.matchDate}T12:00:00Z`).toISOString(),
+      competition: form.competition.trim(),
+      venue: form.venue.trim() || null,
+      result: form.result.trim() || null,
+      notes: form.notes.trim() || null,
+    };
+
+    if (form.id) {
+      await updateMatch(form.id, payload);
+    } else {
+      await createMatch(payload);
+    }
+
+    await refresh();
+    resetForm();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to save the match.';
+    saveError.value = message;
+  } finally {
+    isSaving.value = false;
+  }
+};
+
+const removeMatch = async (matchId: string) => {
+  if (!window.confirm('Delete this match record? This will also remove its persisted player statistics.')) {
+    return;
+  }
+
+  isDeleting.value = matchId;
+
+  try {
+    await deleteMatch(matchId);
+    await refresh();
+  } finally {
+    isDeleting.value = null;
+  }
+};
 </script>
 
 <template>
@@ -66,92 +140,172 @@ const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-'
     <NuxtLink to="/" class="secondary-action">Back to dashboard</NuxtLink>
   </section>
 
-  <section class="stats-grid">
-    <article v-for="item in summaryCards" :key="item.label" class="stat-card">
-      <span>{{ item.label }}</span>
-      <strong>{{ item.value }}</strong>
-      <small>{{ item.note }}</small>
-    </article>
-  </section>
+  <div v-if="pending || teamsPending || playersPending" class="loading">Loading match data...</div>
+  <div v-else-if="error || teamsError || playersError" class="error">Unable to load match data from the real API.</div>
 
-  <section class="content-grid">
-    <article class="panel">
+  <template v-else>
+    <section class="stats-grid">
+      <article v-for="item in summaryCards" :key="item.label" class="stat-card">
+        <span>{{ item.label }}</span>
+        <strong>{{ item.value }}</strong>
+        <small>{{ item.note }}</small>
+      </article>
+    </section>
+
+    <section class="panel create-panel">
       <div class="panel-header">
-        <h2>Upcoming fixtures</h2>
-        <button type="button" class="link-button">Add match</button>
+        <h2>Match records</h2>
+        <button type="button" class="link-button" @click="startCreate()">
+          {{ showForm ? 'Close' : 'Add match' }}
+        </button>
       </div>
 
-      <div class="fixture-list">
-        <div v-for="fixture in upcomingFixtures" :key="`${fixture.team}-${fixture.date}`" class="fixture-card">
-          <div class="fixture-head">
-            <div>
-              <strong>{{ fixture.team }}</strong>
-              <span>{{ fixture.opponent }}</span>
-            </div>
-            <span class="chip" :class="statusClass(fixture.status)">{{ fixture.status }}</span>
-          </div>
+      <form v-if="showForm" class="match-form" @submit.prevent="submitMatch">
+        <div class="form-grid">
+          <label>
+            Team
+            <select v-model="form.teamId">
+              <option value="">Select a team</option>
+              <option v-for="team in teamOptions" :key="team.id" :value="team.id">
+                {{ team.name }} · {{ team.academyName }}
+              </option>
+            </select>
+          </label>
+          <label>
+            Opponent
+            <input v-model="form.opponent" type="text" placeholder="Opponent club" />
+          </label>
+          <label>
+            Match date
+            <input v-model="form.matchDate" type="date" />
+          </label>
+          <label>
+            Competition
+            <input v-model="form.competition" type="text" placeholder="League" />
+          </label>
+          <label>
+            Venue
+            <input v-model="form.venue" type="text" placeholder="Home Ground" />
+          </label>
+          <label>
+            Result
+            <input v-model="form.result" type="text" placeholder="3-1 Win" />
+          </label>
+        </div>
 
-          <div class="fixture-meta">
-            <span>{{ fixture.date }}</span>
-            <span>{{ fixture.venue }}</span>
-            <span>{{ fixture.competition }}</span>
+        <label>
+          Notes
+          <textarea v-model="form.notes" rows="3" placeholder="Match notes or context"></textarea>
+        </label>
+
+        <div v-if="selectedTeamPlayers.length" class="player-list-box">
+          <strong>Players available for this team</strong>
+          <ul>
+            <li v-for="player in selectedTeamPlayers" :key="player.id">
+              {{ player.firstName }} {{ player.lastName }}
+            </li>
+          </ul>
+        </div>
+
+        <div v-if="saveError" class="error-box">{{ saveError }}</div>
+
+        <div class="form-actions">
+          <button type="submit" class="primary-button" :disabled="isSaving">
+            {{ isSaving ? 'Saving...' : form.id ? 'Update match' : 'Save match' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="content-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Upcoming fixtures</h2>
+        </div>
+
+        <div v-if="upcomingFixtures.length" class="fixture-list">
+          <div v-for="fixture in upcomingFixtures" :key="fixture.id" class="fixture-card">
+            <div class="fixture-head">
+              <div>
+                <strong>{{ teamNameLookup[fixture.teamId] || fixture.teamName }}</strong>
+                <span>{{ fixture.opponent }}</span>
+              </div>
+              <span class="chip scheduled">{{ fixture.result || 'Scheduled' }}</span>
+            </div>
+
+            <div class="fixture-meta">
+              <span>{{ new Date(fixture.matchDate).toLocaleDateString() }}</span>
+              <span>{{ fixture.venue || 'Venue TBD' }}</span>
+              <span>{{ fixture.competition }}</span>
+            </div>
           </div>
         </div>
-      </div>
-    </article>
 
-    <article class="panel">
+        <div v-else class="empty-state">No upcoming fixtures are scheduled.</div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <h2>Recent results</h2>
+        </div>
+
+        <ul v-if="recentResults.length" class="result-list">
+          <li v-for="result in recentResults" :key="result.id">
+            <div>
+              <strong>{{ teamNameLookup[result.teamId] || result.teamName }}</strong>
+              <small>{{ result.opponent }}</small>
+            </div>
+            <div class="result-score">
+              <span>{{ result.result || 'Pending' }}</span>
+              <small>{{ result.competition }}</small>
+            </div>
+          </li>
+        </ul>
+
+        <div v-else class="empty-state">No match results have been logged yet.</div>
+      </article>
+    </section>
+
+    <section class="panel table-panel">
       <div class="panel-header">
-        <h2>Recent results</h2>
-        <button type="button" class="link-button">Review</button>
+        <h2>Match history</h2>
       </div>
 
-      <ul class="result-list">
-        <li v-for="result in recentResults" :key="`${result.team}-${result.result}`">
-          <div>
-            <strong>{{ result.team }}</strong>
-            <small>{{ result.opponent }}</small>
-          </div>
-          <div class="result-score">
-            <span>{{ result.score }}</span>
-            <small>{{ result.note }}</small>
-          </div>
-        </li>
-      </ul>
-    </article>
-  </section>
+      <div v-if="matchesList.length" class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Team</th>
+              <th>Opponent</th>
+              <th>Date</th>
+              <th>Competition</th>
+              <th>Venue</th>
+              <th>Result</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="match in matchesList" :key="match.id">
+              <td>{{ teamNameLookup[match.teamId] || match.teamName }}</td>
+              <td>{{ match.opponent }}</td>
+              <td>{{ new Date(match.matchDate).toLocaleDateString() }}</td>
+              <td>{{ match.competition }}</td>
+              <td>{{ match.venue || '—' }}</td>
+              <td>{{ match.result || 'Pending' }}</td>
+              <td class="action-cell">
+                <button type="button" class="mini-button" @click="startEdit(match)">Edit</button>
+                <button type="button" class="mini-button danger" :disabled="isDeleting === match.id" @click="removeMatch(match.id)">
+                  {{ isDeleting === match.id ? 'Deleting...' : 'Delete' }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-  <section class="panel table-panel">
-    <div class="panel-header">
-      <h2>Player match statistics</h2>
-      <button type="button" class="link-button">Export</button>
-    </div>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Player</th>
-            <th>Team</th>
-            <th>Minutes</th>
-            <th>Goals</th>
-            <th>Assists</th>
-            <th>Rating</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="entry in playerStats" :key="entry.player">
-            <td>{{ entry.player }}</td>
-            <td>{{ entry.team }}</td>
-            <td>{{ entry.minutes }}</td>
-            <td>{{ entry.goals }}</td>
-            <td>{{ entry.assists }}</td>
-            <td>{{ entry.rating }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+      <div v-else class="empty-state">No match records exist yet.</div>
+    </section>
+  </template>
 </template>
 
 <style scoped>
@@ -179,7 +333,9 @@ h1 {
 }
 
 .secondary-action,
-.link-button {
+.link-button,
+.primary-button,
+.mini-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -199,6 +355,23 @@ h1 {
 .link-button {
   background: transparent;
   color: #86efac;
+}
+
+.primary-button {
+  padding: 0.8rem 1.2rem;
+  background: linear-gradient(135deg, #22c55e, #16a34a);
+  color: #052e16;
+}
+
+.mini-button {
+  padding: 0.5rem 0.75rem;
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+}
+
+.mini-button.danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
 }
 
 .stats-grid,
@@ -258,82 +431,137 @@ h1 {
   color: #f8fafc;
 }
 
+.create-panel {
+  margin-bottom: 1.5rem;
+}
+
+.match-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.5rem;
+  color: #cbd5e1;
+  font-size: 0.9rem;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 0.8rem;
+  padding: 0.8rem 0.9rem;
+  background: rgba(15, 23, 42, 0.6);
+  color: #f8fafc;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.error-box {
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.7rem;
+  background: rgba(239, 68, 68, 0.08);
+  color: #fca5a5;
+}
+
+.player-list-box {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 0.8rem;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.player-list-box strong {
+  color: #f8fafc;
+}
+
+.player-list-box ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.player-list-box li {
+  border-radius: 999px;
+  padding: 0.35rem 0.7rem;
+  background: rgba(34, 197, 94, 0.1);
+  color: #bbf7d0;
+}
+
 .fixture-list,
 .result-list {
   display: grid;
-  gap: 0.85rem;
+  gap: 0.9rem;
 }
 
 .fixture-card,
 .result-list li {
+  display: grid;
+  gap: 0.55rem;
   padding: 1rem;
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 0.9rem;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.55);
 }
 
 .fixture-head,
-.result-list li {
+.fixture-meta,
+.result-score {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .fixture-head strong,
-.result-score span,
 .result-list strong {
   color: #f8fafc;
 }
 
 .fixture-head span,
-.fixture-meta,
+.fixture-meta span,
 .result-list small,
-.result-score small {
+.result-score small,
+.empty-state,
+.loading,
+.error {
   color: #cbd5e1;
 }
 
-.fixture-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 0.8rem;
-  font-size: 0.9rem;
-}
-
-.result-score {
-  text-align: right;
-}
-
-.result-score span {
-  display: block;
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
 .chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.35rem 0.7rem;
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-}
-
-.chip.confirmed {
-  background: rgba(34, 197, 94, 0.14);
+  padding: 0.35rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(134, 239, 172, 0.15);
   color: #86efac;
+  font-size: 0.75rem;
 }
 
-.chip.travel-booked,
-.chip.pending {
-  background: rgba(59, 130, 246, 0.12);
+.chip.scheduled {
+  background: rgba(59, 130, 246, 0.15);
   color: #93c5fd;
-}
-
-.table-panel {
-  overflow: hidden;
 }
 
 .table-wrap {
@@ -343,33 +571,33 @@ h1 {
 table {
   width: 100%;
   border-collapse: collapse;
+  color: #e2e8f0;
 }
 
 th,
 td {
   padding: 0.9rem 0.75rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
   text-align: left;
   vertical-align: middle;
-  color: #e2e8f0;
 }
 
 th {
   color: #94a3b8;
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-@media (max-width: 760px) {
-  .page-header,
-  .content-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
+.action-cell {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
 
-  .secondary-action {
-    width: 100%;
-  }
+.empty-state,
+.loading,
+.error {
+  padding: 1rem 0;
 }
 </style>

@@ -212,6 +212,7 @@ public class Program
                 preferredFoot = p.PreferredFoot,
                 dateOfBirth = p.DateOfBirth,
                 academyName = p.Academy.Name,
+                teamId = p.TeamId,
                 teamName = p.Team != null ? p.Team.Name : null,
                 isActive = p.IsActive,
                 createdAt = p.CreatedAt
@@ -1059,6 +1060,222 @@ public class Program
             });
         }).RequireAuthorization();
 
+        app.MapGet("/api/teams", async (ApplicationDbContext db) =>
+        {
+            var teams = await db.Teams
+                .Include(t => t.Academy)
+                .Include(t => t.Coach)
+                .Include(t => t.Players)
+                .OrderBy(t => t.Name)
+                .ToListAsync();
+
+            return Results.Ok(teams.Select(t => new
+            {
+                id = t.Id,
+                name = t.Name,
+                ageGroup = t.AgeGroup,
+                academyId = t.AcademyId,
+                academyName = t.Academy.Name,
+                coachId = t.CoachId,
+                coachName = t.Coach != null ? $"{t.Coach.FirstName} {t.Coach.LastName}".Trim() : null,
+                isActive = t.IsActive,
+                createdAt = t.CreatedAt,
+                playerCount = t.Players.Count,
+            }));
+        }).RequireAuthorization();
+
+        app.MapGet("/api/matches", async (ApplicationDbContext db, Guid? teamId) =>
+        {
+            var query = db.Matches
+                .Include(m => m.Team)
+                .AsQueryable();
+
+            if (teamId.HasValue)
+            {
+                query = query.Where(m => m.TeamId == teamId.Value);
+            }
+
+            var matches = await query
+                .OrderByDescending(m => m.MatchDate)
+                .ToListAsync();
+
+            return Results.Ok(matches.Select(m => new
+            {
+                id = m.Id,
+                teamId = m.TeamId,
+                teamName = m.Team.Name,
+                opponent = m.Opponent,
+                matchDate = m.MatchDate,
+                competition = m.Competition,
+                venue = m.Venue,
+                result = m.Result,
+                notes = m.Notes,
+                createdAt = m.CreatedAt,
+            }));
+        }).RequireAuthorization();
+
+        app.MapGet("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db) =>
+        {
+            var match = await db.Matches
+                .Include(m => m.Team)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+            {
+                return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            return Results.Ok(new
+            {
+                id = match.Id,
+                teamId = match.TeamId,
+                teamName = match.Team.Name,
+                opponent = match.Opponent,
+                matchDate = match.MatchDate,
+                competition = match.Competition,
+                venue = match.Venue,
+                result = match.Result,
+                notes = match.Notes,
+                createdAt = match.CreatedAt,
+            });
+        }).RequireAuthorization();
+
+        app.MapPost("/api/matches", async (CreateMatchRequest request, ApplicationDbContext db) =>
+        {
+            if (request.TeamId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Team is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Opponent))
+            {
+                return Results.BadRequest(new { message = "Opponent is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Competition))
+            {
+                return Results.BadRequest(new { message = "Competition is required." });
+            }
+
+            var team = await db.Teams
+                .Include(t => t.Academy)
+                .Include(t => t.Coach)
+                .FirstOrDefaultAsync(t => t.Id == request.TeamId);
+
+            if (team is null)
+            {
+                return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            var match = new Match
+            {
+                Team = team,
+                Opponent = request.Opponent.Trim(),
+                MatchDate = request.MatchDate,
+                Competition = request.Competition.Trim(),
+                Venue = string.IsNullOrWhiteSpace(request.Venue) ? null : request.Venue.Trim(),
+                Result = string.IsNullOrWhiteSpace(request.Result) ? null : request.Result.Trim(),
+                Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+                CreatedAt = DateTime.UtcNow,
+            };
+
+            db.Matches.Add(match);
+            await db.SaveChangesAsync();
+
+            return Results.Created($"/api/matches/{match.Id}", new
+            {
+                id = match.Id,
+                teamId = match.TeamId,
+                teamName = team.Name,
+                opponent = match.Opponent,
+                matchDate = match.MatchDate,
+                competition = match.Competition,
+                venue = match.Venue,
+                result = match.Result,
+                notes = match.Notes,
+                createdAt = match.CreatedAt,
+            });
+        }).RequireAuthorization();
+
+        app.MapPut("/api/matches/{matchId:guid}", async (Guid matchId, CreateMatchRequest request, ApplicationDbContext db) =>
+        {
+            if (request.TeamId == Guid.Empty)
+            {
+                return Results.BadRequest(new { message = "Team is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Opponent))
+            {
+                return Results.BadRequest(new { message = "Opponent is required." });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Competition))
+            {
+                return Results.BadRequest(new { message = "Competition is required." });
+            }
+
+            var match = await db.Matches
+                .Include(m => m.Team)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+            {
+                return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            var team = await db.Teams.FindAsync(request.TeamId);
+            if (team is null)
+            {
+                return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            match.Team = team;
+            match.Opponent = request.Opponent.Trim();
+            match.MatchDate = request.MatchDate;
+            match.Competition = request.Competition.Trim();
+            match.Venue = string.IsNullOrWhiteSpace(request.Venue) ? null : request.Venue.Trim();
+            match.Result = string.IsNullOrWhiteSpace(request.Result) ? null : request.Result.Trim();
+            match.Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
+
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new
+            {
+                id = match.Id,
+                teamId = match.TeamId,
+                teamName = team.Name,
+                opponent = match.Opponent,
+                matchDate = match.MatchDate,
+                competition = match.Competition,
+                venue = match.Venue,
+                result = match.Result,
+                notes = match.Notes,
+                createdAt = match.CreatedAt,
+            });
+        }).RequireAuthorization();
+
+        app.MapDelete("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db) =>
+        {
+            var match = await db.Matches
+                .Include(m => m.PlayerStatistics)
+                .FirstOrDefaultAsync(m => m.Id == matchId);
+
+            if (match is null)
+            {
+                return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            if (match.PlayerStatistics.Any())
+            {
+                db.PlayerMatchStatistics.RemoveRange(match.PlayerStatistics);
+            }
+
+            db.Matches.Remove(match);
+            await db.SaveChangesAsync();
+
+            return Results.Ok(new { message = "Match deleted successfully." });
+        }).RequireAuthorization();
+
         app.MapPost("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, SavePlayerMatchStatisticsRequest request, ApplicationDbContext db) =>
         {
             if (request.MinutesPlayed < 0)
@@ -1324,6 +1541,15 @@ public class Program
     private sealed record AssignAcademyRequest(Guid AcademyId);
 
     private sealed record AssignTeamRequest(Guid TeamId);
+
+    private sealed record CreateMatchRequest(
+        Guid TeamId,
+        string Opponent,
+        DateTime MatchDate,
+        string Competition,
+        string? Venue,
+        string? Result,
+        string? Notes);
 
     private sealed record SavePlayerMatchStatisticsRequest(
         Guid PlayerId,

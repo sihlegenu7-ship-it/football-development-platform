@@ -83,9 +83,35 @@ export interface PlayerSummary {
   preferredFoot?: string | null;
   dateOfBirth?: string | null;
   academyName?: string | null;
+  teamId?: string | null;
   teamName?: string | null;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  ageGroup: string;
+  academyId: string;
+  academyName: string;
+  coachId?: string | null;
+  coachName?: string | null;
+  isActive: boolean;
+  createdAt: string;
+  playerCount: number;
+}
+
+export interface CoachSummary {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string | null;
+  academyId: string;
+  academyName: string;
+  teamIds: string[];
+  teamNames: string[];
 }
 
 export interface PlayerProfileAssessment {
@@ -127,6 +153,29 @@ export interface PlayerProfileMatch {
   minutesPlayed: number;
   goals: number;
   assists: number;
+}
+
+export interface MatchSummary {
+  id: string;
+  teamId: string;
+  teamName: string;
+  opponent: string;
+  matchDate: string;
+  competition: string;
+  venue?: string | null;
+  result?: string | null;
+  notes?: string | null;
+  createdAt?: string | null;
+}
+
+export interface CreateMatchRequest {
+  teamId: string;
+  opponent: string;
+  matchDate: string;
+  competition: string;
+  venue?: string | null;
+  result?: string | null;
+  notes?: string | null;
 }
 
 export interface PlayerProfileResponse {
