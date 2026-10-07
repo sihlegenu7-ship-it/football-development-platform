@@ -1,7 +1,13 @@
 import type {
   ApiHealthResponse,
+  ApiOverviewResponse,
   AttendanceStatisticsSummary,
+  CoachSummary,
+  CreateMatchRequest,
+  MatchSummary,
   PlayerProfileResponse,
+  PlayerSummary,
+  TeamSummary,
   TrainingAttendanceRow,
   TrainingSessionSummary,
 } from '~/types/api';
@@ -85,11 +91,68 @@ export async function fetchPlayers(): Promise<PlayerSummary[]> {
   }));
 }
 
+export async function fetchTeams(): Promise<TeamSummary[]> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<TeamSummary[]>(`${apiBaseUrl}/api/teams`, withAuthHeaders({
+    method: 'GET',
+    retry: 0,
+  }));
+}
+
+export async function fetchCoaches(): Promise<CoachSummary[]> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<CoachSummary[]>(`${apiBaseUrl}/api/coaches`, withAuthHeaders({
+    method: 'GET',
+    retry: 0,
+  }));
+}
+
 export async function fetchPlayerProfile(playerId: string): Promise<PlayerProfileResponse> {
   const { apiBaseUrl } = useBackendConfig();
 
   return await $fetch<PlayerProfileResponse>(`${apiBaseUrl}/api/players/${playerId}/profile`, withAuthHeaders({
     method: 'GET',
+    retry: 0,
+  }));
+}
+
+export async function fetchMatches(teamId?: string): Promise<MatchSummary[]> {
+  const { apiBaseUrl } = useBackendConfig();
+  const query = teamId ? `?teamId=${teamId}` : '';
+
+  return await $fetch<MatchSummary[]>(`${apiBaseUrl}/api/matches${query}`, withAuthHeaders({
+    method: 'GET',
+    retry: 0,
+  }));
+}
+
+export async function createMatch(payload: CreateMatchRequest): Promise<MatchSummary> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<MatchSummary>(`${apiBaseUrl}/api/matches`, withAuthHeaders({
+    method: 'POST',
+    body: payload,
+    retry: 0,
+  }));
+}
+
+export async function updateMatch(matchId: string, payload: CreateMatchRequest): Promise<MatchSummary> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<MatchSummary>(`${apiBaseUrl}/api/matches/${matchId}`, withAuthHeaders({
+    method: 'PUT',
+    body: payload,
+    retry: 0,
+  }));
+}
+
+export async function deleteMatch(matchId: string): Promise<{ message: string }> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<{ message: string }>(`${apiBaseUrl}/api/matches/${matchId}`, withAuthHeaders({
+    method: 'DELETE',
     retry: 0,
   }));
 }

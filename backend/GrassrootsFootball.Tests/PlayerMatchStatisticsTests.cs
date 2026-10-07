@@ -199,6 +199,42 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
         Assert.Equal("2024 Season", summary.Season);
     }
 
+    [Fact]
+    public async Task Administrator_Can_Create_And_List_Matches()
+    {
+        var admin = await RegisterAndLoginAsync("Administrator");
+        var academy = await SeedAcademyAsync();
+        var team = await SeedTeamAsync(academy.Id, "U18 Development");
+
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.Token);
+
+        var createResponse = await client.PostAsJsonAsync("/api/matches", new
+        {
+            teamId = team.Id,
+            opponent = "Riverview FC",
+            matchDate = new DateTime(2026, 5, 18, 18, 30, 0, DateTimeKind.Utc),
+            competition = "League",
+            venue = "Home Ground",
+            result = "3-1 Win",
+            notes = "Strong second-half performance"
+        });
+
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+
+        var created = await createResponse.Content.ReadFromJsonAsync<MatchResponse>();
+        Assert.NotNull(created);
+        Assert.Equal(team.Id, created!.TeamId);
+        Assert.Equal("Riverview FC", created.Opponent);
+
+        var listResponse = await client.GetAsync("/api/matches");
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+
+        var matches = await listResponse.Content.ReadFromJsonAsync<List<MatchResponse>>();
+        Assert.NotNull(matches);
+        Assert.Contains(matches!, item => item.TeamId == team.Id && item.Opponent == "Riverview FC");
+    }
+
     private async Task<LoginResponse> RegisterAndLoginAsync(string role)
     {
         using var client = _factory.CreateClient();
@@ -316,6 +352,29 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
     private sealed class LoginResponse
     {
         public string Token { get; set; } = string.Empty;
+        public string ExpiresAt { get; set; } = string.Empty;
+        public UserResponse User { get; set; } = new();
+    }
+
+    private sealed class MatchResponse
+    {
+        public Guid Id { get; set; }
+        public Guid TeamId { get; set; }
+        public string TeamName { get; set; } = string.Empty;
+        public string Opponent { get; set; } = string.Empty;
+        public DateTime MatchDate { get; set; }
+        public string Competition { get; set; } = string.Empty;
+        public string? Venue { get; set; }
+        public string? Result { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    private sealed class UserResponse
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string Username { get; set; } = string.Empty;
+        public List<string> Roles { get; set; } = new();
     }
 
     private sealed class PlayerMatchStatisticsResponse
