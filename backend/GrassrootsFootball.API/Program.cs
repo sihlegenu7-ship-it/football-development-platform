@@ -1522,6 +1522,7 @@ public class Program
             .WithName("GetCoachSecureEndpoint");
 
         app.MapPlayerManagementEndpoints();
+        app.MapAcademyTeamManagementEndpoints();
 
         app.Run();
     }
