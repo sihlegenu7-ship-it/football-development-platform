@@ -1521,6 +1521,8 @@ public class Program
         app.MapGet("/api/secure/coach", [Authorize(Roles = "Coach")] () => Results.Ok(new { message = "Coach access granted." }))
             .WithName("GetCoachSecureEndpoint");
 
+        app.MapPlayerManagementEndpoints();
+
         app.Run();
     }
 
