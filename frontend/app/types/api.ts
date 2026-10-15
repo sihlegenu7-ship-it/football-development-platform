@@ -29,6 +29,40 @@ export interface TrainingAttendanceRow {
   notes?: string;
 }
 
+export interface UpdateTrainingSessionRequest {
+  coachId?: string | null;
+  sessionDate: string;
+  startTime: string;
+  durationMinutes: number;
+  focus: string;
+  notes?: string | null;
+}
+
+export interface CreateTrainingSessionRequest extends UpdateTrainingSessionRequest {
+  teamId: string;
+}
+
+export interface RecordTrainingAttendanceRequest {
+  sessionId: string;
+  playerId: string;
+  status: AttendanceStatus;
+  notes?: string | null;
+}
+
+export interface TrainingAttendanceRecord {
+  id: string;
+  sessionId: string;
+  playerId: string;
+  status: AttendanceStatus;
+  notes?: string | null;
+  recordedAt: string;
+}
+
+export interface ApiValidationError {
+  message?: string;
+  errors?: Record<string, string[]>;
+}
+
 export interface AttendanceStatisticsSummary {
   playerId?: string;
   teamId?: string;

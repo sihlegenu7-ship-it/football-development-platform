@@ -36,4 +36,29 @@ public class TrainingSession
     }
 
     public ICollection<TrainingAttendance> Attendance { get; set; } = new List<TrainingAttendance>();
+
+    // Keeps one record per player. New records require an active player in the
+    // session's team; existing records stay correctable after transfers or deactivation.
+    public TrainingAttendance RecordAttendance(Player player, AttendanceStatus status, string? notes, DateTime recordedAt)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+
+        var record = Attendance.FirstOrDefault(a => a.PlayerId == player.Id);
+        if (record is null)
+        {
+            var error = TrainingManagementRules.ValidateNewAttendance(this, player);
+            if (error is not null)
+            {
+                throw new InvalidOperationException(error);
+            }
+
+            record = new TrainingAttendance { TrainingSession = this, Player = player };
+            Attendance.Add(record);
+        }
+
+        record.Status = status;
+        record.Notes = notes;
+        record.RecordedAt = recordedAt;
+        return record;
+    }
 }

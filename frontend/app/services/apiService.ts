@@ -1,15 +1,20 @@
 import type {
   ApiHealthResponse,
   ApiOverviewResponse,
+  ApiValidationError,
   AttendanceStatisticsSummary,
   CoachSummary,
   CreateMatchRequest,
+  CreateTrainingSessionRequest,
   MatchSummary,
   PlayerProfileResponse,
   PlayerSummary,
+  RecordTrainingAttendanceRequest,
   TeamSummary,
+  TrainingAttendanceRecord,
   TrainingAttendanceRow,
   TrainingSessionSummary,
+  UpdateTrainingSessionRequest,
 } from '~/types/api';
 import { useAuth } from '~/composables/useAuth';
 
@@ -53,6 +58,58 @@ export async function fetchTrainingAttendance(sessionId: string): Promise<Traini
     method: 'GET',
     retry: 0,
   }));
+}
+
+export async function createTrainingSession(payload: CreateTrainingSessionRequest): Promise<TrainingSessionSummary> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<TrainingSessionSummary>(`${apiBaseUrl}/api/training/sessions`, withAuthHeaders({
+    method: 'POST',
+    body: payload,
+    retry: 0,
+  }));
+}
+
+export async function updateTrainingSession(sessionId: string, payload: UpdateTrainingSessionRequest): Promise<TrainingSessionSummary> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<TrainingSessionSummary>(`${apiBaseUrl}/api/training/sessions/${sessionId}`, withAuthHeaders({
+    method: 'PUT',
+    body: payload,
+    retry: 0,
+  }));
+}
+
+export async function recordTrainingAttendance(payload: RecordTrainingAttendanceRequest): Promise<TrainingAttendanceRecord> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<TrainingAttendanceRecord>(`${apiBaseUrl}/api/training/attendance`, withAuthHeaders({
+    method: 'POST',
+    body: payload,
+    retry: 0,
+  }));
+}
+
+// Turns API failures into readable text: field errors from 400 responses, and
+// clear messages for 401/403/404 instead of the raw fetch error.
+export function describeApiError(error: unknown, fallback: string): string {
+  const failure = error as { statusCode?: number; data?: ApiValidationError } | null;
+  const fieldErrors = Object.values(failure?.data?.errors ?? {}).flat();
+
+  if (fieldErrors.length) {
+    return fieldErrors.join(' ');
+  }
+
+  switch (failure?.statusCode) {
+    case 401:
+      return 'Your session has expired. Please sign in again.';
+    case 403:
+      return 'You do not have permission to do this. Coaches can only manage training for teams they coach.';
+    case 404:
+      return failure.data?.message ?? 'The requested record was not found.';
+    default:
+      return failure?.data?.message ?? fallback;
+  }
 }
 
 export async function fetchPlayerAttendanceSummary(playerId: string): Promise<AttendanceStatisticsSummary> {
