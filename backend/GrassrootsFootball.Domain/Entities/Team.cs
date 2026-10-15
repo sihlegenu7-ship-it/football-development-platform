@@ -33,6 +33,24 @@ public class Team
         }
     }
 
+    public void AssignCoach(Coach coach)
+    {
+        var error = AcademyManagementRules.ValidateCoachAssignment(this, coach);
+        if (error is not null)
+        {
+            throw new InvalidOperationException(error);
+        }
+
+        Coach = coach;
+    }
+
+    // Deactivation is a soft state change: players, coach, matches and training
+    // sessions stay linked so development history remains intact.
+    public void Deactivate()
+    {
+        IsActive = false;
+    }
+
     public ICollection<Player> Players { get; set; } = new List<Player>();
     public ICollection<Match> Matches { get; set; } = new List<Match>();
     public ICollection<TrainingSession> TrainingSessions { get; set; } = new List<TrainingSession>();
