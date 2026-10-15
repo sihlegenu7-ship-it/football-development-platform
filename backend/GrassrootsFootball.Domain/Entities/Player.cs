@@ -35,6 +35,24 @@ public class Player
         }
     }
 
+    public void AssignToTeam(Team team)
+    {
+        var error = PlayerManagementRules.ValidateTeamAssignment(this, team);
+        if (error is not null)
+        {
+            throw new InvalidOperationException(error);
+        }
+
+        Team = team;
+    }
+
+    // Deactivation is a soft state change: team, assessments, goals, attendance
+    // and match statistics stay linked so development history remains intact.
+    public void Deactivate()
+    {
+        IsActive = false;
+    }
+
     public ICollection<PlayerMatchStatistic> MatchStatistics { get; set; } = new List<PlayerMatchStatistic>();
     public ICollection<PlayerAssessment> Assessments { get; set; } = new List<PlayerAssessment>();
     public ICollection<DevelopmentGoal> DevelopmentGoals { get; set; } = new List<DevelopmentGoal>();
