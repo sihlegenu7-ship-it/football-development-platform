@@ -442,14 +442,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
             ? email.Replace("@", $"+{Guid.NewGuid():N}@")
             : $"{email}+{Guid.NewGuid():N}@example.com";
 
-        var registerResponse = await client.PostAsJsonAsync("/api/auth/register", new
-        {
-            Email = uniqueEmail,
-            Password = password,
-            Role = role
-        });
-
-        Assert.Equal(HttpStatusCode.OK, registerResponse.StatusCode);
+        await TestAccounts.CreateUserAsync(_factory, uniqueEmail, password, role);
 
         var loginResponse = await client.PostAsJsonAsync("/api/auth/login", new
         {

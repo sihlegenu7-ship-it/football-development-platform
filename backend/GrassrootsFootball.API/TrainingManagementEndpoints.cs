@@ -355,7 +355,7 @@ public static class TrainingManagementEndpoints
             return null;
         }
 
-        var coach = await db.Coaches.AsNoTracking().FirstOrDefaultAsync(c => c.Email == email);
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
         return coach is null ? null : new TrainingManager(false, coach);
     }
 

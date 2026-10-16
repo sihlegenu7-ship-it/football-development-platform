@@ -34,9 +34,14 @@ public class Program
         var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()
             ?? throw new InvalidOperationException("JWT configuration is missing from the app settings.");
 
-        if (string.IsNullOrWhiteSpace(jwtSettings.SecretKey))
+        // Checked before anything else starts. The same validated settings object signs tokens at
+        // login and validates them on every request.
+        var secretKeyProblem = jwtSettings.GetSecretKeyProblem(builder.Environment.IsDevelopment());
+        if (secretKeyProblem is not null)
         {
-            throw new InvalidOperationException("The JWT secret key is not configured.");
+            throw new InvalidOperationException(
+                $"JwtSettings:SecretKey {secretKeyProblem} Supply a strong random key from deployment secrets, " +
+                "for example the JwtSettings__SecretKey environment variable. See docs/initial-administrator.md.");
         }
 
         builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -112,6 +117,7 @@ public class Program
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var databaseReady = false;
 
             try
             {
@@ -125,11 +131,18 @@ public class Program
                     }
                 }
 
-                await SeedDevelopmentDataAsync(db, userManager);
+                await SeedDevelopmentDataAsync(db, userManager, app.Environment);
+                databaseReady = true;
             }
             catch (Exception ex)
             {
                 app.Logger.LogWarning(ex, "Database initialization could not complete. The API will continue but database-backed features may be unavailable until the database connection is valid.");
+            }
+
+            // Outside a try/catch on purpose: a missing first administrator must stop startup.
+            if (databaseReady)
+            {
+                await EnsureInitialAdministratorAsync(userManager, app.Configuration, app.Environment);
             }
         }
 
@@ -153,12 +166,18 @@ public class Program
 
         app.MapGet("/health", () => Results.Ok("Healthy")).WithName("GetHealth").WithOpenApi();
 
-        app.MapGet("/api/overview", async (ApplicationDbContext db) =>
+        app.MapGet("/api/overview", async (ApplicationDbContext db, HttpContext httpContext) =>
         {
-            var academyCount = await db.Academies.CountAsync();
-            var teamCount = await db.Teams.CountAsync();
-            var playerCount = await db.Players.CountAsync();
-            var coachCount = await db.Coaches.CountAsync();
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
+            var academyCount = await db.Academies.CountAsync(a => scope.IsAdministrator || a.Id == scope.AcademyId);
+            var teamCount = await db.Teams.CountAsync(t => scope.IsAdministrator || t.AcademyId == scope.AcademyId);
+            var playerCount = await db.Players.CountAsync(p => scope.IsAdministrator || p.AcademyId == scope.AcademyId);
+            var coachCount = await db.Coaches.CountAsync(c => scope.IsAdministrator || c.AcademyId == scope.AcademyId);
 
             return Results.Ok(new
             {
@@ -170,9 +189,16 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapGet("/api/academies", async (ApplicationDbContext db) =>
+        app.MapGet("/api/academies", async (ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var academies = await db.Academies
+                .Where(a => scope.IsAdministrator || a.Id == scope.AcademyId)
                 .Include(a => a.Teams)
                 .Include(a => a.Coaches)
                 .Include(a => a.Players)
@@ -195,9 +221,16 @@ public class Program
             }));
         }).RequireAuthorization();
 
-        app.MapGet("/api/players", async (ApplicationDbContext db) =>
+        app.MapGet("/api/players", async (ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var players = await db.Players
+                .Where(p => scope.IsAdministrator || p.AcademyId == scope.AcademyId)
                 .Include(p => p.Academy)
                 .Include(p => p.Team)
                 .OrderBy(p => p.LastName)
@@ -219,8 +252,14 @@ public class Program
             }));
         }).RequireAuthorization();
 
-        app.MapGet("/api/players/{playerId:guid}/profile", async (Guid playerId, ApplicationDbContext db) =>
+        app.MapGet("/api/players/{playerId:guid}/profile", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var player = await db.Players
                 .Include(p => p.Academy)
                 .Include(p => p.Team)
@@ -237,6 +276,11 @@ public class Program
             if (player is null)
             {
                 return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!scope.CanAccess(player.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var profile = PlayerProfileBuilder.BuildFor(player);
@@ -529,8 +573,14 @@ public class Program
             return Results.Ok(MapDevelopmentGoal(goal));
         }).RequireAuthorization();
 
-        app.MapGet("/api/players/{playerId:guid}/report", async (Guid playerId, ApplicationDbContext db) =>
+        app.MapGet("/api/players/{playerId:guid}/report", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var player = await db.Players
                 .Include(p => p.Academy)
                 .Include(p => p.Team)
@@ -549,12 +599,23 @@ public class Program
                 return Results.NotFound(new { message = "Player was not found." });
             }
 
+            if (!scope.CanAccess(player.AcademyId))
+            {
+                return Results.Forbid();
+            }
+
             var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
             return Results.Ok(report);
         }).RequireAuthorization();
 
-        app.MapGet("/api/players/{playerId:guid}/development-report", async (Guid playerId, ApplicationDbContext db) =>
+        app.MapGet("/api/players/{playerId:guid}/development-report", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var player = await db.Players
                 .Include(p => p.Academy)
                 .Include(p => p.Team)
@@ -571,6 +632,11 @@ public class Program
             if (player is null)
             {
                 return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!scope.CanAccess(player.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var report = PlayerDevelopmentReportBuilder.BuildFor(player, "Current Season");
@@ -649,7 +715,7 @@ public class Program
                 return Results.NotFound(new { message = "Academy was not found." });
             }
 
-            var emailExists = await db.Coaches.AnyAsync(c => c.Email == request.Email);
+            var emailExists = await CoachLookup.MatchingEmail(db.Coaches, request.Email).AnyAsync();
             if (emailExists)
             {
                 return Results.Conflict(new { message = "A coach with this email already exists." });
@@ -704,7 +770,7 @@ public class Program
 
             if (!string.IsNullOrWhiteSpace(request.Email) && request.Email.Trim() != coach.Email)
             {
-                var emailExists = await db.Coaches.AnyAsync(c => c.Id != coachId && c.Email == request.Email.Trim());
+                var emailExists = await CoachLookup.MatchingEmail(db.Coaches, request.Email).AnyAsync(c => c.Id != coachId);
                 if (emailExists)
                 {
                     return Results.Conflict(new { message = "A coach with this email already exists." });
@@ -841,8 +907,14 @@ public class Program
             });
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapGet("/api/attendance/player/{playerId:guid}", async (Guid playerId, ApplicationDbContext db) =>
+        app.MapGet("/api/attendance/player/{playerId:guid}", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var player = await db.Players
                 .Include(p => p.TrainingAttendances)
                 .ThenInclude(a => a.TrainingSession)
@@ -851,6 +923,11 @@ public class Program
             if (player is null)
             {
                 return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!scope.CanAccess(player.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var summary = AttendanceStatisticsCalculator.CalculateForPlayer(player);
@@ -868,8 +945,14 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapGet("/api/attendance/team/{teamId:guid}", async (Guid teamId, ApplicationDbContext db) =>
+        app.MapGet("/api/attendance/team/{teamId:guid}", async (Guid teamId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var team = await db.Teams
                 .Include(t => t.Players)
                 .ThenInclude(p => p.TrainingAttendances)
@@ -882,6 +965,11 @@ public class Program
             if (team is null)
             {
                 return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            if (!scope.CanAccess(team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var summary = AttendanceStatisticsCalculator.CalculateForTeam(team);
@@ -899,9 +987,16 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapGet("/api/teams", async (ApplicationDbContext db) =>
+        app.MapGet("/api/teams", async (ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var teams = await db.Teams
+                .Where(t => scope.IsAdministrator || t.AcademyId == scope.AcademyId)
                 .Include(t => t.Academy)
                 .Include(t => t.Coach)
                 .Include(t => t.Players)
@@ -923,11 +1018,17 @@ public class Program
             }));
         }).RequireAuthorization();
 
-        app.MapGet("/api/matches", async (ApplicationDbContext db, Guid? teamId) =>
+        app.MapGet("/api/matches", async (ApplicationDbContext db, HttpContext httpContext, Guid? teamId) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var query = db.Matches
                 .Include(m => m.Team)
-                .AsQueryable();
+                .Where(m => scope.IsAdministrator || m.Team.AcademyId == scope.AcademyId);
 
             if (teamId.HasValue)
             {
@@ -953,8 +1054,14 @@ public class Program
             }));
         }).RequireAuthorization();
 
-        app.MapGet("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db) =>
+        app.MapGet("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var match = await db.Matches
                 .Include(m => m.Team)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
@@ -962,6 +1069,11 @@ public class Program
             if (match is null)
             {
                 return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             return Results.Ok(new
@@ -979,7 +1091,7 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapPost("/api/matches", async (CreateMatchRequest request, ApplicationDbContext db) =>
+        app.MapPost("/api/matches", async (CreateMatchRequest request, ApplicationDbContext db, HttpContext httpContext) =>
         {
             if (request.TeamId == Guid.Empty)
             {
@@ -996,6 +1108,12 @@ public class Program
                 return Results.BadRequest(new { message = "Competition is required." });
             }
 
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var team = await db.Teams
                 .Include(t => t.Academy)
                 .Include(t => t.Coach)
@@ -1004,6 +1122,11 @@ public class Program
             if (team is null)
             {
                 return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            if (!scope.CanAccess(team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var match = new Match
@@ -1036,7 +1159,7 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapPut("/api/matches/{matchId:guid}", async (Guid matchId, CreateMatchRequest request, ApplicationDbContext db) =>
+        app.MapPut("/api/matches/{matchId:guid}", async (Guid matchId, CreateMatchRequest request, ApplicationDbContext db, HttpContext httpContext) =>
         {
             if (request.TeamId == Guid.Empty)
             {
@@ -1053,6 +1176,12 @@ public class Program
                 return Results.BadRequest(new { message = "Competition is required." });
             }
 
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var match = await db.Matches
                 .Include(m => m.Team)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
@@ -1062,10 +1191,20 @@ public class Program
                 return Results.NotFound(new { message = "Match was not found." });
             }
 
+            if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
+            }
+
             var team = await db.Teams.FindAsync(request.TeamId);
             if (team is null)
             {
                 return Results.NotFound(new { message = "Team was not found." });
+            }
+
+            if (!scope.CanAccess(team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             match.Team = team;
@@ -1093,15 +1232,27 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapDelete("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db) =>
+        app.MapDelete("/api/matches/{matchId:guid}", async (Guid matchId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var match = await db.Matches
+                .Include(m => m.Team)
                 .Include(m => m.PlayerStatistics)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
 
             if (match is null)
             {
                 return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             if (match.PlayerStatistics.Any())
@@ -1115,7 +1266,7 @@ public class Program
             return Results.Ok(new { message = "Match deleted successfully." });
         }).RequireAuthorization();
 
-        app.MapPost("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, SavePlayerMatchStatisticsRequest request, ApplicationDbContext db) =>
+        app.MapPost("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, SavePlayerMatchStatisticsRequest request, ApplicationDbContext db, HttpContext httpContext) =>
         {
             if (request.MinutesPlayed < 0)
             {
@@ -1137,6 +1288,12 @@ public class Program
                 return Results.BadRequest(new { message = "Substitutions cannot be negative." });
             }
 
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var match = await db.Matches
                 .Include(m => m.Team)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
@@ -1144,6 +1301,11 @@ public class Program
             if (match is null)
             {
                 return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var player = await db.Players
@@ -1195,8 +1357,14 @@ public class Program
             });
         }).RequireAuthorization();
 
-        app.MapGet("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, ApplicationDbContext db) =>
+        app.MapGet("/api/matches/{matchId:guid}/player-statistics", async (Guid matchId, ApplicationDbContext db, HttpContext httpContext) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var match = await db.Matches
                 .Include(m => m.Team)
                 .FirstOrDefaultAsync(m => m.Id == matchId);
@@ -1204,6 +1372,11 @@ public class Program
             if (match is null)
             {
                 return Results.NotFound(new { message = "Match was not found." });
+            }
+
+            if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var statistics = await db.PlayerMatchStatistics
@@ -1227,14 +1400,25 @@ public class Program
             }));
         }).RequireAuthorization();
 
-        app.MapGet("/api/players/{playerId:guid}/season-statistics", async (Guid playerId, ApplicationDbContext db, string? season = null) =>
+        app.MapGet("/api/players/{playerId:guid}/season-statistics", async (Guid playerId, ApplicationDbContext db, HttpContext httpContext, string? season = null) =>
         {
+            var scope = await ResolveAcademyScopeAsync(httpContext, db);
+            if (scope is null)
+            {
+                return Results.Forbid();
+            }
+
             var player = await db.Players
                 .FirstOrDefaultAsync(p => p.Id == playerId);
 
             if (player is null)
             {
                 return Results.NotFound(new { message = "Player was not found." });
+            }
+
+            if (!scope.CanAccess(player.AcademyId))
+            {
+                return Results.Forbid();
             }
 
             var statistics = await db.PlayerMatchStatistics
@@ -1264,56 +1448,60 @@ public class Program
             });
         }).RequireAuthorization();
 
+        // Public registration is disabled. Logins are tied to Coach records by email and email
+        // ownership is not verified, so self-registration would let anyone claim a coach's email
+        // before the coach did. Administrators provision every account through /api/auth/users.
         app.MapGroup("/api/auth")
-            .MapPost("/register", async (RegisterRequest request, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
+            .MapPost("/register", () => Results.Json(
+                new { message = "Public registration is disabled. Ask an administrator to create your account." },
+                statusCode: StatusCodes.Status403Forbidden))
+            .AllowAnonymous();
+
+        app.MapGroup("/api/auth")
+            .MapPost("/users", async (CreateUserAccountRequest request, ApplicationDbContext db, UserManager<ApplicationUser> userManager, RoleManager<ApplicationRole> roleManager) =>
             {
                 if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
                 {
                     return Results.BadRequest(new { message = "Email and password are required." });
                 }
 
-                var normalizedRole = request.Role.Trim();
-                if (!string.Equals(normalizedRole, "Administrator", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(normalizedRole, "Coach", StringComparison.OrdinalIgnoreCase))
+                var email = request.Email.Trim();
+                var role = request.Role?.Trim();
+                if (string.Equals(role, "Administrator", StringComparison.OrdinalIgnoreCase))
+                {
+                    role = "Administrator";
+                }
+                else if (string.Equals(role, "Coach", StringComparison.OrdinalIgnoreCase))
+                {
+                    role = "Coach";
+
+                    // A Coach login must belong to exactly one existing Coach record, and takes that
+                    // record's stored email so the login and record always resolve to each other.
+                    var coachEmails = await CoachLookup.MatchingEmail(db.Coaches.AsNoTracking(), email)
+                        .Select(c => c.Email)
+                        .Take(2)
+                        .ToListAsync();
+
+                    if (coachEmails.Count == 0)
+                    {
+                        return Results.BadRequest(new { message = "Create the coach record before creating the coach's login." });
+                    }
+
+                    if (coachEmails.Count > 1)
+                    {
+                        return Results.Conflict(new { message = "More than one coach record uses this email. Resolve the duplicate before creating a login." });
+                    }
+
+                    email = coachEmails[0];
+                }
+                else
                 {
                     return Results.BadRequest(new { message = "Role must be Administrator or Coach." });
                 }
 
-                var existingUser = await userManager.FindByEmailAsync(request.Email);
-                if (existingUser is not null)
-                {
-                    return Results.Conflict(new { message = "A user with this email already exists." });
-                }
-
-                var user = new ApplicationUser
-                {
-                    UserName = request.Email,
-                    Email = request.Email,
-                    EmailConfirmed = true,
-                };
-
-                var result = await userManager.CreateAsync(user, request.Password);
-                if (!result.Succeeded)
-                {
-                    return Results.BadRequest(new { message = "User registration failed.", errors = result.Errors.Select(x => x.Description) });
-                }
-
-                if (!await roleManager.RoleExistsAsync(normalizedRole))
-                {
-                    await roleManager.CreateAsync(new ApplicationRole(normalizedRole));
-                }
-
-                await userManager.AddToRoleAsync(user, normalizedRole);
-
-                return Results.Ok(new
-                {
-                    id = user.Id,
-                    email = user.Email,
-                    username = user.UserName,
-                    role = normalizedRole,
-                });
+                return await CreateUserAccountAsync(email, request.Password, role, userManager, roleManager);
             })
-            .AllowAnonymous();
+            .RequireAuthorization("RequireAdministratorRole");
 
         app.MapGroup("/api/auth")
             .MapPost("/login", async (LoginRequest request, UserManager<ApplicationUser> userManager, JwtSettings jwtSettings) =>
@@ -1438,7 +1626,7 @@ public class Program
             return false;
         }
 
-        var coach = await db.Coaches.AsNoTracking().FirstOrDefaultAsync(c => c.Email == email);
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
         if (coach is null)
         {
             return false;
@@ -1455,16 +1643,39 @@ public class Program
             return null;
         }
 
-        var coach = await db.Coaches
-            .Include(c => c.Academy)
-            .FirstOrDefaultAsync(c => c.Email == email && c.AcademyId == player.AcademyId);
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.Include(c => c.Academy), email);
 
-        if (coach is not null)
+        if (coach is not null && coach.AcademyId == player.AcademyId)
         {
             return coach;
         }
 
         return null;
+    }
+
+    // Administrators read every academy. A Coach reads only the academy of the Coach record that
+    // matches their authenticated email. Anyone else gets no scope, so callers fail closed.
+    private sealed record AcademyScope(bool IsAdministrator, Guid AcademyId)
+    {
+        public bool CanAccess(Guid academyId) => IsAdministrator || academyId == AcademyId;
+    }
+
+    private static async Task<AcademyScope?> ResolveAcademyScopeAsync(HttpContext httpContext, ApplicationDbContext db)
+    {
+        if (httpContext.User.IsInRole("Administrator"))
+        {
+            return new AcademyScope(true, Guid.Empty);
+        }
+
+        var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
+        if (!httpContext.User.IsInRole("Coach") || string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
+
+        return coach is null || coach.AcademyId == Guid.Empty ? null : new AcademyScope(false, coach.AcademyId);
     }
 
     private static object MapAssessment(PlayerAssessment assessment)
@@ -1526,8 +1737,61 @@ public class Program
         return deadline >= DateTime.UtcNow.Date;
     }
 
-    private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager)
+    // The first administrator comes from protected configuration (deployment secrets), never from
+    // code. Outside Development, startup stops when no administrator exists and none is configured,
+    // instead of running without one or falling back to a known account. See
+    // docs/initial-administrator.md.
+    private static async Task EnsureInitialAdministratorAsync(UserManager<ApplicationUser> userManager, IConfiguration configuration, IHostEnvironment environment)
     {
+        if ((await userManager.GetUsersInRoleAsync("Administrator")).Count > 0)
+        {
+            return;
+        }
+
+        var email = configuration["InitialAdministrator:Email"]?.Trim();
+        var password = configuration["InitialAdministrator:Password"];
+
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            if (environment.IsDevelopment())
+            {
+                return;
+            }
+
+            throw new InvalidOperationException(
+                "No administrator account exists. Provide InitialAdministrator:Email and InitialAdministrator:Password " +
+                "from deployment secrets (for example the InitialAdministrator__Email and InitialAdministrator__Password " +
+                "environment variables) and restart. See docs/initial-administrator.md.");
+        }
+
+        var user = new ApplicationUser { UserName = email, Email = email, EmailConfirmed = true };
+        var createResult = await userManager.CreateAsync(user, password);
+        if (!createResult.Succeeded)
+        {
+            throw new InvalidOperationException(
+                "The configured initial administrator could not be created: " +
+                string.Join(" ", createResult.Errors.Select(e => e.Description)));
+        }
+
+        var roleResult = await userManager.AddToRoleAsync(user, "Administrator");
+        if (!roleResult.Succeeded)
+        {
+            await userManager.DeleteAsync(user);
+            throw new InvalidOperationException(
+                "The configured initial administrator could not be given the Administrator role: " +
+                string.Join(" ", roleResult.Errors.Select(e => e.Description)));
+        }
+    }
+
+    // Sample data and the well-known development administrator exist only in the Development
+    // environment. The check lives here so no caller can create them anywhere else.
+    private static async Task SeedDevelopmentDataAsync(ApplicationDbContext db, UserManager<ApplicationUser> userManager, IHostEnvironment environment)
+    {
+        if (!environment.IsDevelopment())
+        {
+            return;
+        }
+
         if (await db.Academies.AnyAsync())
         {
             return;
@@ -1668,7 +1932,54 @@ public class Program
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    private sealed record RegisterRequest(string Email, string Password, string Role = "Coach");
+    private static async Task<IResult> CreateUserAccountAsync(
+        string email,
+        string password,
+        string role,
+        UserManager<ApplicationUser> userManager,
+        RoleManager<ApplicationRole> roleManager)
+    {
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            return Results.BadRequest(new { message = "Email and password are required." });
+        }
+
+        var existingUser = await userManager.FindByEmailAsync(email);
+        if (existingUser is not null)
+        {
+            return Results.Conflict(new { message = "A user with this email already exists." });
+        }
+
+        var user = new ApplicationUser
+        {
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+        };
+
+        var result = await userManager.CreateAsync(user, password);
+        if (!result.Succeeded)
+        {
+            return Results.BadRequest(new { message = "User registration failed.", errors = result.Errors.Select(x => x.Description) });
+        }
+
+        if (!await roleManager.RoleExistsAsync(role))
+        {
+            await roleManager.CreateAsync(new ApplicationRole(role));
+        }
+
+        await userManager.AddToRoleAsync(user, role);
+
+        return Results.Ok(new
+        {
+            id = user.Id,
+            email = user.Email,
+            username = user.UserName,
+            role,
+        });
+    }
+
+    private sealed record CreateUserAccountRequest(string Email, string Password, string? Role);
 
     private sealed record LoginRequest(string Email, string Password);
 }

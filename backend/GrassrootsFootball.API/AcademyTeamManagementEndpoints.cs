@@ -273,7 +273,8 @@ public static class AcademyTeamManagementEndpoints
             return false;
         }
 
-        return await db.Coaches.AnyAsync(c => c.Email == email && c.AcademyId == academyId);
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
+        return coach is not null && coach.AcademyId == academyId;
     }
 
     private static Task<bool> AcademyNameExistsAsync(ApplicationDbContext db, string name, Guid? excludeAcademyId)
