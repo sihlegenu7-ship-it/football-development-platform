@@ -346,8 +346,7 @@ public class AcademyTeamManagementTests : IClassFixture<WebApplicationFactory<Pr
         var email = PlaceholderEmail();
         var password = $"Pw{Guid.NewGuid():N}!A1";
 
-        var registerResponse = await client.PostAsJsonAsync("/api/auth/register", new { Email = email, Password = password, Role = role });
-        Assert.Equal(HttpStatusCode.OK, registerResponse.StatusCode);
+        await TestAccounts.CreateUserAsync(_factory, email, password, role);
 
         var loginResponse = await client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = password });
         Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);

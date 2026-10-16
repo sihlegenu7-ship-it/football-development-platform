@@ -61,14 +61,7 @@ public class AuthenticationTests : IClassFixture<WebApplicationFactory<Program>>
 
         using var client = _factory.CreateClient();
 
-        var registerResponse = await client.PostAsJsonAsync("/api/auth/register", new
-        {
-            Email = email,
-            Password = password,
-            Role = "Coach"
-        });
-
-        Assert.Equal(HttpStatusCode.OK, registerResponse.StatusCode);
+        await TestAccounts.CreateUserAsync(_factory, email, password, "Coach");
 
         var loginResponse = await client.PostAsJsonAsync("/api/auth/login", new
         {

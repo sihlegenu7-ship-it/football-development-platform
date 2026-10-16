@@ -131,7 +131,7 @@ public class TrainingAttendanceRegressionTests : IClassFixture<WebApplicationFac
         var email = $"user-{Guid.NewGuid():N}@example.com";
         var password = $"Pw{Guid.NewGuid():N}!A1";
 
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/register", new { Email = email, Password = password, Role = "Administrator" })).StatusCode);
+        await TestAccounts.CreateUserAsync(_factory, email, password, "Administrator");
         var login = await client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = password });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
 
