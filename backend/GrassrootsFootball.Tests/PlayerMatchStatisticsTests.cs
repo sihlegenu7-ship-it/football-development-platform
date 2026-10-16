@@ -263,19 +263,7 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-
-        var academy = new Academy
-        {
-            Name = $"Academy {Guid.NewGuid():N}",
-            Description = "Seeded academy",
-            Location = "Johannesburg",
-            ContactEmail = $"academy-{Guid.NewGuid():N}@example.com"
-        };
-
-        db.Academies.Add(academy);
-        await db.SaveChangesAsync();
-
-        return academy;
+        return await TestDatabase.OurAcademyAsync(db);
     }
 
     private async Task<Team> SeedTeamAsync(Guid academyId, string name)

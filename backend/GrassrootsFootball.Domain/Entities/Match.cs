@@ -5,7 +5,12 @@ public class Match
     private Team? _team;
 
     public Guid Id { get; set; } = Guid.NewGuid();
+    // The opposing club is an external club typed in by name; it has no account, academy or team
+    // record on this platform.
     public string Opponent { get; set; } = string.Empty;
+
+    // Null for fixtures recorded before home/away was tracked.
+    public bool? IsHome { get; set; }
     public DateTime MatchDate { get; set; }
     public string Competition { get; set; } = string.Empty;
     public string? Venue { get; set; }

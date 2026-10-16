@@ -131,22 +131,28 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
     {
         var admin = await RegisterAndLoginAsync("Administrator");
         var academy = await SeedAcademyAsync();
-        var otherAcademy = await SeedAcademyAsync();
+        var otherAcademy = await SeedForeignAcademyAsync();
         var otherAcademyTeam = await SeedTeamAsync(otherAcademy.Id, coachId: null);
 
         using var client = AuthorizedClient(admin.Token);
 
+        // Without an academy the player joins this platform's academy.
         var missingAcademy = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last") });
-        Assert.Equal(HttpStatusCode.BadRequest, missingAcademy.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, missingAcademy.StatusCode);
+        Assert.Equal(academy.Id, (await missingAcademy.Content.ReadFromJsonAsync<PlayerResponse>())!.AcademyId);
 
         var unknownAcademy = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), academyId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.NotFound, unknownAcademy.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownAcademy.StatusCode);
+        Assert.Contains("academyId", await ReadErrorsAsync(unknownAcademy));
+
+        var foreignAcademy = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), academyId = otherAcademy.Id });
+        Assert.Equal(HttpStatusCode.BadRequest, foreignAcademy.StatusCode);
 
         var unknownTeam = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), academyId = academy.Id, teamId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.NotFound, unknownTeam.StatusCode);
 
         var crossAcademyTeam = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), academyId = academy.Id, teamId = otherAcademyTeam.Id });
-        Assert.Equal(HttpStatusCode.BadRequest, crossAcademyTeam.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, crossAcademyTeam.StatusCode);
     }
 
     [Fact]
@@ -180,7 +186,7 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, coachUser.Email);
         await SeedTeamAsync(academy.Id, coach.Id);
-        var otherAcademy = await SeedAcademyAsync();
+        var otherAcademy = await SeedForeignAcademyAsync();
         var otherAcademyTeam = await SeedTeamAsync(otherAcademy.Id, coachId: null);
 
         using var client = AuthorizedClient(coachUser.Token);
@@ -193,7 +199,11 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
             teamId = otherAcademyTeam.Id,
         });
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("academyId", await ReadErrorsAsync(response));
+
+        var foreignTeamOnly = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), teamId = otherAcademyTeam.Id });
+        Assert.Equal(HttpStatusCode.Forbidden, foreignTeamOnly.StatusCode);
     }
 
     [Fact]
@@ -273,7 +283,7 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         var otherCoachTeam = await SeedTeamAsync(academy.Id, otherCoach.Id);
         var sameAcademyPlayer = await SeedPlayerAsync(academy.Id, otherCoachTeam.Id);
 
-        var otherAcademy = await SeedAcademyAsync();
+        var otherAcademy = await SeedForeignAcademyAsync();
         var otherAcademyTeam = await SeedTeamAsync(otherAcademy.Id, coachId: null);
         var otherAcademyPlayer = await SeedPlayerAsync(otherAcademy.Id, otherAcademyTeam.Id);
 
@@ -328,7 +338,7 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         var academy = await SeedAcademyAsync();
         var team = await SeedTeamAsync(academy.Id, coachId: null);
         var inactiveTeam = await SeedTeamAsync(academy.Id, coachId: null, isActive: false);
-        var otherAcademyTeam = await SeedTeamAsync((await SeedAcademyAsync()).Id, coachId: null);
+        var otherAcademyTeam = await SeedTeamAsync((await SeedForeignAcademyAsync()).Id, coachId: null);
         var player = await SeedPlayerAsync(academy.Id, team.Id);
 
         using var client = AuthorizedClient(admin.Token);
@@ -336,7 +346,7 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/players/{player.Id}/team", new { teamId = Guid.Empty })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"/api/players/{player.Id}/team", new { teamId = Guid.NewGuid() })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"/api/players/{Guid.NewGuid()}/team", new { teamId = team.Id })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/players/{player.Id}/team", new { teamId = otherAcademyTeam.Id })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/players/{player.Id}/team", new { teamId = otherAcademyTeam.Id })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/players/{player.Id}/team", new { teamId = inactiveTeam.Id })).StatusCode);
 
         Assert.Equal(team.Id, (await LoadPlayerAsync(player.Id)).TeamId);
@@ -446,15 +456,20 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         return login;
     }
 
+    // This platform's academy. Tests seed their teams, coaches and players into it.
     private async Task<Academy> SeedAcademyAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.OurAcademyAsync(db);
+    }
 
-        var academy = new Academy { Name = Placeholder("Academy"), ContactEmail = PlaceholderEmail(), IsActive = true };
-        db.Academies.Add(academy);
-        await db.SaveChangesAsync();
-        return academy;
+    // Another academy row, standing for data outside this platform's academy.
+    private async Task<Academy> SeedForeignAcademyAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.AddForeignAcademyAsync(db);
     }
 
     private async Task<Coach> SeedCoachAsync(Guid academyId, string email)

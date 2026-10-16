@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { fetchApiOverview, fetchPlayers } from '~/services/apiService';
+import { fetchAcademy, fetchApiOverview, fetchPlayers } from '~/services/apiService';
 import type { DashboardPlayerView, PlayerSummary } from '~/types/api';
 
 const { apiBaseUrl } = useBackendConfig();
 
+// The academy may not be set up yet; the dashboard still loads and says so.
+const { data: academyData } = await useAsyncData('dashboardAcademy', () => fetchAcademy().catch(() => null));
 const { data: overviewData, pending: overviewPending } = await useAsyncData('dashboardOverview', () => fetchApiOverview());
 const { data: playersData, pending: playersPending } = await useAsyncData('dashboardPlayers', () => fetchPlayers());
 
@@ -55,7 +57,7 @@ const activePlayers = computed<PlayerSummary[]>(() => playersData.value?.length 
 const summaryCards = computed(() => [
   { label: 'Active Players', value: String(overviewData.value?.playerCount ?? activePlayers.value.length), change: '+live from API' },
   { label: 'Teams', value: String(overviewData.value?.teamCount ?? 8), change: 'Current squad view' },
-  { label: 'Academies', value: String(overviewData.value?.academyCount ?? 1), change: 'Registered centres' },
+  { label: 'Academy', value: academyData.value?.name ?? 'Not set up', change: academyData.value?.location ?? 'The academy this platform manages' },
   { label: 'API Status', value: 'Connected', change: apiBaseUrl },
 ]);
 
@@ -92,7 +94,7 @@ const upcomingMatches = [
 <template>
   <section class="dashboard-header">
     <div>
-      <p class="eyebrow">Academy dashboard</p>
+      <p class="eyebrow">{{ academyData?.name ?? 'Academy dashboard' }}</p>
       <h1>Player development at a glance</h1>
       <p class="summary">
         Track your academy performance, monitor player progression, and keep training priorities aligned with the weekly coaching plan.

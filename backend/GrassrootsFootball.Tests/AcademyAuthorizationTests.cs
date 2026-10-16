@@ -33,7 +33,7 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     public async Task Coach_Lists_Contain_Only_Their_Own_Academy()
     {
         var a = await SeedAcademyAsync();
-        var b = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
         using var coach = await LoginAsync(a.CoachEmail, "Coach");
 
         var players = await GetArrayAsync(coach, "/api/players");
@@ -43,7 +43,7 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
 
         var matches = await GetArrayAsync(coach, "/api/matches");
         Assert.Contains(matches, m => m.GetProperty("id").GetGuid() == a.MatchId);
-        Assert.All(matches, m => Assert.Equal(a.TeamId, m.GetProperty("teamId").GetGuid()));
+        Assert.DoesNotContain(matches, m => m.GetProperty("id").GetGuid() == b.MatchId);
 
         Assert.Empty(await GetArrayAsync(coach, $"/api/matches?teamId={b.TeamId}"));
 
@@ -55,14 +55,13 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
 
         var overview = await coach.GetFromJsonAsync<JsonElement>("/api/overview");
         Assert.Equal(1, overview.GetProperty("academyCount").GetInt32());
-        Assert.Equal(1, overview.GetProperty("playerCount").GetInt32());
     }
 
     [Fact]
     public async Task Coach_Cannot_Read_Another_Academys_Records_By_Id()
     {
         var a = await SeedAcademyAsync();
-        var b = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
         using var coach = await LoginAsync(a.CoachEmail, "Coach");
 
         foreach (var url in DetailUrls(b))
@@ -89,7 +88,7 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     public async Task Coach_Cannot_Create_Change_Or_Delete_Another_Academys_Matches()
     {
         var a = await SeedAcademyAsync();
-        var b = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
         using var coach = await LoginAsync(a.CoachEmail, "Coach");
 
         var create = await coach.PostAsJsonAsync("/api/matches", MatchBody(b.TeamId));
@@ -126,24 +125,50 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task Administrator_Can_Read_Every_Academy()
+    public async Task Administrator_Reads_All_Of_Our_Academy_But_Nothing_Outside_It()
     {
         var a = await SeedAcademyAsync();
-        var b = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
         using var admin = await LoginAsync(UniqueEmail(), "Administrator");
 
         var players = await GetArrayAsync(admin, "/api/players");
         Assert.Contains(players, p => p.GetProperty("id").GetGuid() == a.PlayerId);
-        Assert.Contains(players, p => p.GetProperty("id").GetGuid() == b.PlayerId);
+        Assert.DoesNotContain(players, p => p.GetProperty("id").GetGuid() == b.PlayerId);
 
         var matches = await GetArrayAsync(admin, "/api/matches");
         Assert.Contains(matches, m => m.GetProperty("id").GetGuid() == a.MatchId);
-        Assert.Contains(matches, m => m.GetProperty("id").GetGuid() == b.MatchId);
+        Assert.DoesNotContain(matches, m => m.GetProperty("id").GetGuid() == b.MatchId);
 
-        foreach (var url in DetailUrls(a).Concat(DetailUrls(b)))
+        var academies = await GetArrayAsync(admin, "/api/academies");
+        Assert.Equal(a.AcademyId, Assert.Single(academies).GetProperty("id").GetGuid());
+
+        foreach (var url in DetailUrls(a))
         {
             var response = await admin.GetAsync(url);
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{url} returned {(int)response.StatusCode}");
+        }
+
+        foreach (var url in DetailUrls(b))
+        {
+            var response = await admin.GetAsync(url);
+            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{url} returned {(int)response.StatusCode}");
+        }
+
+        var foreignMatchDelete = await admin.DeleteAsync($"/api/matches/{b.MatchId}");
+        Assert.Equal(HttpStatusCode.Forbidden, foreignMatchDelete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Coach_Whose_Record_Belongs_To_A_Foreign_Academy_Gets_No_Data()
+    {
+        var a = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
+        using var foreignCoach = await LoginAsync(b.CoachEmail, "Coach");
+
+        foreach (var url in ListUrls.Concat(DetailUrls(a)).Concat(DetailUrls(b)))
+        {
+            var response = await foreignCoach.GetAsync(url);
+            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{url} returned {(int)response.StatusCode}");
         }
     }
 
@@ -164,7 +189,7 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     public async Task Coach_Login_Matching_Two_Coach_Records_Gets_No_Academy_Data()
     {
         var a = await SeedAcademyAsync();
-        var b = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
 
         // Legacy data the API now refuses: academy B's coach record differs from A's only by case.
         using (var scope = _factory.Services.CreateScope())
@@ -265,14 +290,14 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToArray();
     }
 
-    // One academy with a coach, a team they coach, a player, a match with that player's
-    // statistics, and a training session with recorded attendance.
-    private async Task<SeededAcademy> SeedAcademyAsync()
+    // A coach, a team they coach, a player, a match with that player's statistics, and a training
+    // session with recorded attendance, in this platform's academy or in a foreign academy row.
+    private async Task<SeededAcademy> SeedAcademyAsync(bool foreign = false)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-        var academy = new Academy { Name = $"Academy-{Guid.NewGuid():N}", IsActive = true };
+        var academy = foreign ? await TestDatabase.AddForeignAcademyAsync(db) : await TestDatabase.OurAcademyAsync(db);
         var coach = new Coach { FirstName = "Coach", LastName = Guid.NewGuid().ToString("N"), Email = UniqueEmail(), Academy = academy };
         var team = new Team { Name = $"Team-{Guid.NewGuid():N}", AgeGroup = "U12", Academy = academy, Coach = coach, IsActive = true };
         var player = new Player { FirstName = "Player", LastName = Guid.NewGuid().ToString("N"), Academy = academy, Team = team, IsActive = true };
@@ -281,7 +306,6 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
         var session = new TrainingSession { Team = team, Coach = coach, SessionDate = DateTime.UtcNow.AddDays(-3), StartTime = TimeSpan.FromHours(17), DurationMinutes = 60, Focus = "Passing" };
         session.Attendance.Add(new TrainingAttendance { TrainingSession = session, Player = player, Status = AttendanceStatus.Present, RecordedAt = DateTime.UtcNow });
 
-        db.Academies.Add(academy);
         db.Coaches.Add(coach);
         db.Teams.Add(team);
         db.Players.Add(player);
