@@ -107,6 +107,7 @@ public class InitialAdministratorTests : IDisposable
             builder.UseEnvironment(environment);
             builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_databasePath}");
             builder.UseSetting("JwtSettings:SecretKey", _signingKey);
+            builder.UseSetting("Academy:Id", string.Empty);
             builder.UseSetting("InitialAdministrator:Email", adminEmail ?? string.Empty);
             builder.UseSetting("InitialAdministrator:Password", adminPassword ?? string.Empty);
         });

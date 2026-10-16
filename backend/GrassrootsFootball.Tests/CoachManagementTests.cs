@@ -83,11 +83,11 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
-    public async Task Administrator_Can_Update_Coach_Details_And_Assign_Academy()
+    public async Task Administrator_Can_Update_Coach_Details_But_Not_Move_Them_To_Another_Academy()
     {
         var adminUser = await RegisterAndLoginAsync("Administrator");
         var academyA = await SeedAcademyAsync();
-        var academyB = await SeedAcademyAsync("Second Academy");
+        var academyB = await SeedForeignAcademyAsync();
 
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminUser.Token);
@@ -121,7 +121,7 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
             AcademyId = academyB.Id
         });
 
-        Assert.Equal(HttpStatusCode.OK, academyAssignResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, academyAssignResponse.StatusCode);
 
         var updatedCoach = await client.GetAsync($"/api/coaches/{created.Id}");
         Assert.Equal(HttpStatusCode.OK, updatedCoach.StatusCode);
@@ -129,7 +129,7 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
         var coach = await updatedCoach.Content.ReadFromJsonAsync<CoachResponse>();
         Assert.NotNull(coach);
         Assert.Equal("Mokoena", coach!.LastName);
-        Assert.Equal(academyB.Id, coach.AcademyId);
+        Assert.Equal(academyA.Id, coach.AcademyId);
     }
 
     [Fact]
@@ -176,8 +176,8 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
     public async Task Administrator_Cannot_Assign_Coach_To_Team_From_Different_Academy()
     {
         var adminUser = await RegisterAndLoginAsync("Administrator");
-        var academyA = await SeedAcademyAsync("Academy A");
-        var academyB = await SeedAcademyAsync("Academy B");
+        var academyA = await SeedAcademyAsync();
+        var academyB = await SeedForeignAcademyAsync();
         var teamInAcademyB = await SeedTeamAsync(academyB.Id, "U13 Academy B");
 
         using var client = _factory.CreateClient();
@@ -252,7 +252,7 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
             FirstName = "Invalid",
             LastName = "Coach",
             Email = $"invalid-{Guid.NewGuid():N}@example.com",
-            AcademyId = Guid.Empty
+            AcademyId = (await SeedForeignAcademyAsync()).Id
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, createResponse.StatusCode);
@@ -310,23 +310,20 @@ public class CoachManagementTests : IClassFixture<WebApplicationFactory<Program>
         return (payload.Token, email);
     }
 
-    private async Task<Academy> SeedAcademyAsync(string name = "Cape Town Academy")
+    // This platform's academy. Tests seed their teams and coaches into it.
+    private async Task<Academy> SeedAcademyAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.OurAcademyAsync(db);
+    }
 
-        var academy = new Academy
-        {
-            Name = name,
-            Description = "Seeded academy",
-            Location = "Cape Town",
-            IsActive = true,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        db.Academies.Add(academy);
-        await db.SaveChangesAsync();
-        return academy;
+    // Another academy row, standing for data outside this platform's academy.
+    private async Task<Academy> SeedForeignAcademyAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.AddForeignAcademyAsync(db);
     }
 
     private async Task<Team> SeedTeamAsync(Guid academyId, string name)

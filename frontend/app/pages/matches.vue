@@ -1,6 +1,13 @@
 ﻿<script setup lang="ts">
-import { createMatch, deleteMatch, fetchMatches, fetchPlayers, fetchTeams, updateMatch } from '~/services/apiService';
+import { createMatch, deleteMatch, describeApiError, fetchMatches, fetchPlayers, fetchTeams, updateMatch } from '~/services/apiService';
 import type { MatchSummary, PlayerSummary, TeamSummary } from '~/types/api';
+
+// Date and time inputs work in the browser's local time.
+const pad = (value: number) => String(value).padStart(2, '0');
+const toDateInput = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const toTimeInput = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const formatKickOff = (value: string) => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const homeAwayLabel = (isHome?: boolean | null) => (isHome === true ? 'Home' : isHome === false ? 'Away' : '—');
 
 const { data: matches, pending, error, refresh } = await useAsyncData('matches', () => fetchMatches());
 const { data: teams, pending: teamsPending, error: teamsError } = await useAsyncData('match-teams', () => fetchTeams());
@@ -15,7 +22,9 @@ const form = reactive({
   id: '',
   teamId: '',
   opponent: '',
-  matchDate: new Date().toISOString().slice(0, 10),
+  homeAway: '' as '' | 'home' | 'away',
+  matchDate: toDateInput(new Date()),
+  kickOff: '15:00',
   competition: 'League',
   venue: '',
   result: '',
@@ -34,7 +43,7 @@ const summaryCards = computed(() => {
     { label: 'Total matches', value: String(safeMatches.length), note: 'Recorded fixtures' },
     { label: 'Upcoming', value: String(safeMatches.filter((match) => new Date(match.matchDate) >= new Date()).length), note: 'Future fixtures' },
     { label: 'Results logged', value: String(safeMatches.filter((match) => Boolean(match.result && match.result.trim())).length), note: 'Completed fixtures' },
-    { label: 'Registered teams', value: String(new Set(safeMatches.map((match) => match.teamId)).size), note: 'Persisted squads' },
+    { label: 'Teams with fixtures', value: String(new Set(safeMatches.map((match) => match.teamId)).size), note: 'Our squads' },
   ];
 });
 
@@ -52,7 +61,9 @@ const resetForm = () => {
   form.id = '';
   form.teamId = '';
   form.opponent = '';
-  form.matchDate = new Date().toISOString().slice(0, 10);
+  form.homeAway = '';
+  form.matchDate = toDateInput(new Date());
+  form.kickOff = '15:00';
   form.competition = 'League';
   form.venue = '';
   form.result = '';
@@ -67,10 +78,13 @@ const startCreate = () => {
 };
 
 const startEdit = (match: MatchSummary) => {
+  const kickOff = new Date(match.matchDate);
   form.id = match.id;
   form.teamId = match.teamId;
   form.opponent = match.opponent;
-  form.matchDate = new Date(match.matchDate).toISOString().slice(0, 10);
+  form.homeAway = match.isHome === true ? 'home' : match.isHome === false ? 'away' : '';
+  form.matchDate = toDateInput(kickOff);
+  form.kickOff = toTimeInput(kickOff);
   form.competition = match.competition;
   form.venue = match.venue ?? '';
   form.result = match.result ?? '';
@@ -80,8 +94,8 @@ const startEdit = (match: MatchSummary) => {
 };
 
 const submitMatch = async () => {
-  if (!form.teamId || !form.opponent.trim() || !form.competition.trim() || !form.matchDate) {
-    saveError.value = 'Team, opponent, competition, and match date are required.';
+  if (!form.teamId || !form.opponent.trim() || !form.competition.trim() || !form.matchDate || !form.kickOff) {
+    saveError.value = 'Choose one of our teams and enter the opposing club, competition, match date and kick-off time.';
     return;
   }
 
@@ -92,7 +106,8 @@ const submitMatch = async () => {
     const payload = {
       teamId: form.teamId,
       opponent: form.opponent.trim(),
-      matchDate: new Date(`${form.matchDate}T12:00:00Z`).toISOString(),
+      isHome: form.homeAway === 'home' ? true : form.homeAway === 'away' ? false : null,
+      matchDate: new Date(`${form.matchDate}T${form.kickOff}`).toISOString(),
       competition: form.competition.trim(),
       venue: form.venue.trim() || null,
       result: form.result.trim() || null,
@@ -108,8 +123,7 @@ const submitMatch = async () => {
     await refresh();
     resetForm();
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to save the match.';
-    saveError.value = message;
+    saveError.value = describeApiError(error, 'Unable to save the match.');
   } finally {
     isSaving.value = false;
   }
@@ -163,39 +177,52 @@ const removeMatch = async (matchId: string) => {
       <form v-if="showForm" class="match-form" @submit.prevent="submitMatch">
         <div class="form-grid">
           <label>
-            Team
+            Our team
             <select v-model="form.teamId">
               <option value="">Select a team</option>
               <option v-for="team in teamOptions" :key="team.id" :value="team.id">
-                {{ team.name }} · {{ team.academyName }}
+                {{ team.name }} · {{ team.ageGroup }}
               </option>
             </select>
           </label>
           <label>
-            Opponent
-            <input v-model="form.opponent" type="text" placeholder="Opponent club" />
+            Opposing club
+            <input v-model="form.opponent" type="text" maxlength="200" placeholder="e.g. Riverside United" />
+            <small class="field-hint">Type the club's name. External clubs do not need an account or a team on this platform.</small>
+          </label>
+          <label>
+            Home or away
+            <select v-model="form.homeAway">
+              <option value="">Not set</option>
+              <option value="home">Home</option>
+              <option value="away">Away</option>
+            </select>
           </label>
           <label>
             Match date
             <input v-model="form.matchDate" type="date" />
           </label>
           <label>
+            Kick-off time
+            <input v-model="form.kickOff" type="time" />
+          </label>
+          <label>
             Competition
-            <input v-model="form.competition" type="text" placeholder="League" />
+            <input v-model="form.competition" type="text" maxlength="100" placeholder="League" />
           </label>
           <label>
             Venue
-            <input v-model="form.venue" type="text" placeholder="Home Ground" />
+            <input v-model="form.venue" type="text" maxlength="200" placeholder="Home Ground" />
           </label>
           <label>
             Result
-            <input v-model="form.result" type="text" placeholder="3-1 Win" />
+            <input v-model="form.result" type="text" maxlength="50" placeholder="3-1 Win" />
           </label>
         </div>
 
         <label>
           Notes
-          <textarea v-model="form.notes" rows="3" placeholder="Match notes or context"></textarea>
+          <textarea v-model="form.notes" rows="3" maxlength="1000" placeholder="Match notes or context"></textarea>
         </label>
 
         <div v-if="selectedTeamPlayers.length" class="player-list-box">
@@ -234,8 +261,8 @@ const removeMatch = async (matchId: string) => {
             </div>
 
             <div class="fixture-meta">
-              <span>{{ new Date(fixture.matchDate).toLocaleDateString() }}</span>
-              <span>{{ fixture.venue || 'Venue TBD' }}</span>
+              <span>{{ formatKickOff(fixture.matchDate) }}</span>
+              <span>{{ homeAwayLabel(fixture.isHome) }} · {{ fixture.venue || 'Venue TBD' }}</span>
               <span>{{ fixture.competition }}</span>
             </div>
           </div>
@@ -277,7 +304,8 @@ const removeMatch = async (matchId: string) => {
             <tr>
               <th>Team</th>
               <th>Opponent</th>
-              <th>Date</th>
+              <th>H/A</th>
+              <th>Kick-off</th>
               <th>Competition</th>
               <th>Venue</th>
               <th>Result</th>
@@ -288,7 +316,8 @@ const removeMatch = async (matchId: string) => {
             <tr v-for="match in matchesList" :key="match.id">
               <td>{{ teamNameLookup[match.teamId] || match.teamName }}</td>
               <td>{{ match.opponent }}</td>
-              <td>{{ new Date(match.matchDate).toLocaleDateString() }}</td>
+              <td>{{ homeAwayLabel(match.isHome) }}</td>
+              <td>{{ formatKickOff(match.matchDate) }}</td>
               <td>{{ match.competition }}</td>
               <td>{{ match.venue || '—' }}</td>
               <td>{{ match.result || 'Pending' }}</td>
@@ -472,6 +501,11 @@ textarea::placeholder {
 .form-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+.field-hint {
+  color: #94a3b8;
+  font-size: 0.8rem;
 }
 
 .error-box {

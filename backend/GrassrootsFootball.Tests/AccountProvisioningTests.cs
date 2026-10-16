@@ -209,9 +209,8 @@ public class AccountProvisioningTests : IClassFixture<WebApplicationFactory<Prog
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-        var academy = new Academy { Name = $"Academy-{Guid.NewGuid():N}", IsActive = true };
+        var academy = await TestDatabase.OurAcademyAsync(db);
         var coach = new Coach { FirstName = "Coach", LastName = Guid.NewGuid().ToString("N"), Email = email, Academy = academy };
-        db.Academies.Add(academy);
         db.Coaches.Add(coach);
         await db.SaveChangesAsync();
         return coach;
