@@ -2,6 +2,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Threading.RateLimiting;
 using GrassrootsFootball.Domain.Entities;
 using GrassrootsFootball.Infrastructure.Data;
 using GrassrootsFootball.Infrastructure.Identity;
@@ -9,12 +10,15 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace GrassrootsFootball.API;
 
 public class Program
 {
+    private const string LoginRateLimitPolicy = "login";
+
     public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -43,6 +47,22 @@ public class Program
                 $"JwtSettings:SecretKey {secretKeyProblem} Supply a strong random key from deployment secrets, " +
                 "for example the JwtSettings__SecretKey environment variable. See docs/initial-administrator.md.");
         }
+
+        // Bound as options so the final configuration is used, including sources added after this
+        // point. Invalid values stop startup.
+        builder.Services.AddOptions<LoginSecuritySettings>()
+            .Bind(builder.Configuration.GetSection("LoginSecurity"))
+            .Validate(settings => settings.GetProblem() is null, "LoginSecurity settings are invalid: every value must be at least 1.")
+            .ValidateOnStart();
+        builder.Services.AddOptions<IdentityOptions>()
+            .Configure<IOptions<LoginSecuritySettings>>((identity, loginSecurity) =>
+            {
+                // Repeated wrong passwords pause sign-in for the account, so a password cannot be
+                // guessed without limit even when the attempts come from many addresses.
+                identity.Lockout.AllowedForNewUsers = true;
+                identity.Lockout.MaxFailedAccessAttempts = loginSecurity.Value.MaxFailedAccessAttempts;
+                identity.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(loginSecurity.Value.LockoutMinutes);
+            });
 
         builder.Services.AddDbContext<ApplicationDbContext>(options =>
         {
@@ -100,6 +120,28 @@ public class Program
         builder.Services.AddSwaggerGen();
         builder.Services.AddHealthChecks();
 
+        // Limits login attempts per client address, which slows guessing across many accounts.
+        // Behind a reverse proxy, configure forwarded headers so the real client address is used.
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, cancellationToken) =>
+            {
+                await context.HttpContext.Response.WriteAsJsonAsync(
+                    new { message = "Too many sign-in attempts. Please wait a minute and try again." },
+                    cancellationToken);
+            };
+            options.AddPolicy(LoginRateLimitPolicy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+                httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = httpContext.RequestServices
+                        .GetRequiredService<IOptions<LoginSecuritySettings>>().Value.AttemptsPerMinutePerClient,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
+        });
+
         builder.Services.AddCors(options =>
         {
             options.AddPolicy("Frontend", policy =>
@@ -156,6 +198,7 @@ public class Program
         app.UseCors("Frontend");
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
 
         app.MapGet("/", () => Results.Ok(new
         {
@@ -1504,23 +1547,32 @@ public class Program
             .RequireAuthorization("RequireAdministratorRole");
 
         app.MapGroup("/api/auth")
-            .MapPost("/login", async (LoginRequest request, UserManager<ApplicationUser> userManager, JwtSettings jwtSettings) =>
+            .MapPost("/login", async (LoginRequest request, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager, IOptions<LoginSecuritySettings> loginSecurityOptions, JwtSettings jwtSettings) =>
             {
                 if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
                 {
                     return Results.BadRequest(new { message = "Email and password are required." });
                 }
 
+                // One response for an unknown email, a wrong password and a paused account, so the
+                // response never reveals which emails have accounts.
+                var loginSecurity = loginSecurityOptions.Value;
+                var signInFailed = Results.Json(
+                    new { message = $"Invalid email or password. After {loginSecurity.MaxFailedAccessAttempts} failed attempts, sign-in is paused for {loginSecurity.LockoutMinutes} minutes." },
+                    statusCode: StatusCodes.Status401Unauthorized);
+
                 var user = await userManager.FindByEmailAsync(request.Email);
                 if (user is null)
                 {
-                    return Results.Unauthorized();
+                    return signInFailed;
                 }
 
-                var passwordValid = await userManager.CheckPasswordAsync(user, request.Password);
-                if (!passwordValid)
+                // Counts failures, locks the account at the limit and resets the count on success.
+                // It only checks the password: no sign-in cookie is issued.
+                var signInResult = await signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
+                if (!signInResult.Succeeded)
                 {
-                    return Results.Unauthorized();
+                    return signInFailed;
                 }
 
                 var roles = await userManager.GetRolesAsync(user);
@@ -1540,7 +1592,8 @@ public class Program
                     },
                 });
             })
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .RequireRateLimiting(LoginRateLimitPolicy);
 
         app.MapGet("/api/secure/admin", [Authorize(Roles = "Administrator")] () => Results.Ok(new { message = "Administrator access granted." }))
             .WithName("GetAdminSecureEndpoint");

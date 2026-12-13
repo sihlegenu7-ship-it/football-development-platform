@@ -19,6 +19,10 @@ internal static class TestDatabase
         Environment.SetEnvironmentVariable("DatabaseProvider", "Sqlite");
         Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", $"Data Source={DatabasePath}");
 
+        // Every test host sees the same (missing) client address, so the per-address login limit
+        // would trip across unrelated tests. LoginSecurityTests sets a low limit on its own host.
+        Environment.SetEnvironmentVariable("LoginSecurity__AttemptsPerMinutePerClient", "100000");
+
         // Start the API once so the schema, roles and development seed exist before test classes
         // start hosts in parallel; concurrent first starts race to create them.
         using var warmUp = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Development"));
