@@ -137,6 +137,7 @@ public class JwtSigningKeyTests : IDisposable
         {
             builder.UseEnvironment(environment);
             builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_databasePath}");
+            builder.UseSetting("Academy:Id", string.Empty);
             if (signingKey is not null)
             {
                 builder.UseSetting("JwtSettings:SecretKey", signingKey);

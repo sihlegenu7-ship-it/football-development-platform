@@ -62,34 +62,23 @@ public static class PlayerManagementEndpoints
             }
         }
 
-        var requestedAcademyId = request.AcademyId.HasValue && request.AcademyId.Value != Guid.Empty
-            ? request.AcademyId
-            : null;
-
-        if (!manager.IsAdministrator)
+        // Players always join this platform's academy; academyId may be omitted.
+        if (request.AcademyId is { } requestedAcademyId && requestedAcademyId != Guid.Empty && requestedAcademyId != manager.AcademyId)
         {
-            if (team is null)
-            {
-                return ValidationFailed("teamId", "Coaches must assign new players to a team they coach.");
-            }
-
-            if (!manager.CanManageTeam(team) || (requestedAcademyId.HasValue && requestedAcademyId.Value != team.AcademyId))
-            {
-                return Results.Forbid();
-            }
+            return ValidationFailed("academyId", "Players can only be added to this platform's academy.");
         }
 
-        var academyId = requestedAcademyId ?? team?.AcademyId;
-        if (academyId is null)
+        if (!manager.IsAdministrator && team is null)
         {
-            return ValidationFailed("academyId", "Academy is required when no team is provided.");
+            return ValidationFailed("teamId", "Coaches must assign new players to a team they coach.");
         }
 
-        var academy = await db.Academies.FirstOrDefaultAsync(a => a.Id == academyId.Value);
-        if (academy is null)
+        if (team is not null && !manager.CanManageTeam(team))
         {
-            return Results.NotFound(new { message = "Academy was not found." });
+            return Results.Forbid();
         }
+
+        var academy = await db.Academies.FirstAsync(a => a.Id == manager.AcademyId);
 
         if (!academy.IsActive)
         {
@@ -229,9 +218,15 @@ public static class PlayerManagementEndpoints
 
     private static async Task<PlayerManager?> ResolveManagerAsync(HttpContext httpContext, ApplicationDbContext db)
     {
+        var ourAcademyId = await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync();
+        if (ourAcademyId is null)
+        {
+            return null;
+        }
+
         if (httpContext.User.IsInRole("Administrator"))
         {
-            return new PlayerManager(true, null);
+            return new PlayerManager(true, null, ourAcademyId.Value);
         }
 
         var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
@@ -241,7 +236,7 @@ public static class PlayerManagementEndpoints
         }
 
         var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
-        return coach is null ? null : new PlayerManager(false, coach);
+        return coach is null || coach.AcademyId != ourAcademyId ? null : new PlayerManager(false, coach, ourAcademyId.Value);
     }
 
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);
@@ -276,15 +271,17 @@ public static class PlayerManagementEndpoints
         };
     }
 
-    // Administrators manage every player. Coaches manage players in the teams they
-    // coach and may view players across their own academy.
-    private sealed record PlayerManager(bool IsAdministrator, Coach? Coach)
+    // Everything is confined to this platform's academy. Administrators manage every player in it.
+    // Coaches manage players in the teams they coach and may view every player in the academy.
+    private sealed record PlayerManager(bool IsAdministrator, Coach? Coach, Guid AcademyId)
     {
-        public bool CanManageTeam(Team team) => IsAdministrator || (Coach is not null && team.CoachId == Coach.Id);
+        public bool CanManageTeam(Team team) =>
+            team.AcademyId == AcademyId && (IsAdministrator || (Coach is not null && team.CoachId == Coach.Id));
 
-        public bool CanManagePlayer(Player player) => IsAdministrator || (player.Team is not null && CanManageTeam(player.Team));
+        public bool CanManagePlayer(Player player) =>
+            player.AcademyId == AcademyId && (IsAdministrator || (player.Team is not null && CanManageTeam(player.Team)));
 
-        public bool CanViewPlayer(Player player) => IsAdministrator || (Coach is not null && Coach.AcademyId == player.AcademyId);
+        public bool CanViewPlayer(Player player) => player.AcademyId == AcademyId;
     }
 
     private sealed record CreatePlayerRequest(

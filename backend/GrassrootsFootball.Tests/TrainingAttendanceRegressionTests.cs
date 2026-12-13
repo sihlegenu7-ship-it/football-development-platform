@@ -101,7 +101,7 @@ public class TrainingAttendanceRegressionTests : IClassFixture<WebApplicationFac
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-        var academy = new Academy { Name = Placeholder("Academy"), IsActive = true };
+        var academy = await TestDatabase.OurAcademyAsync(db);
         var team = new Team { Name = Placeholder("Team"), AgeGroup = Placeholder("Age"), Academy = academy, IsActive = true };
         var player = new Player { FirstName = Placeholder("First"), LastName = Placeholder("Last"), Academy = academy, Team = team, IsActive = true };
         var session = new TrainingSession
@@ -113,7 +113,7 @@ public class TrainingAttendanceRegressionTests : IClassFixture<WebApplicationFac
             Focus = Placeholder("Focus"),
         };
 
-        db.AddRange(academy, team, player, session);
+        db.AddRange(team, player, session);
         await db.SaveChangesAsync();
         return (session.Id, player.Id);
     }

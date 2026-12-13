@@ -44,6 +44,9 @@ public class Program
                 "for example the JwtSettings__SecretKey environment variable. See docs/initial-administrator.md.");
         }
 
+        // Fails on a malformed Academy:Id at startup rather than on the first request.
+        OurAcademy.ParseConfiguredId(builder.Configuration);
+
         builder.Services.AddDbContext<ApplicationDbContext>(options =>
         {
             if (databaseProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase)
@@ -68,6 +71,7 @@ public class Program
             .AddDefaultTokenProviders();
 
         builder.Services.AddSingleton(jwtSettings);
+        builder.Services.AddScoped<OurAcademy>();
 
         builder.Services.AddAuthentication(options =>
             {
@@ -122,6 +126,7 @@ public class Program
             try
             {
                 await db.Database.EnsureCreatedAsync();
+                await UpgradeSchemaAsync(db);
 
                 foreach (var roleName in new[] { "Administrator", "Coach" })
                 {
@@ -174,10 +179,10 @@ public class Program
                 return Results.Forbid();
             }
 
-            var academyCount = await db.Academies.CountAsync(a => scope.IsAdministrator || a.Id == scope.AcademyId);
-            var teamCount = await db.Teams.CountAsync(t => scope.IsAdministrator || t.AcademyId == scope.AcademyId);
-            var playerCount = await db.Players.CountAsync(p => scope.IsAdministrator || p.AcademyId == scope.AcademyId);
-            var coachCount = await db.Coaches.CountAsync(c => scope.IsAdministrator || c.AcademyId == scope.AcademyId);
+            var academyCount = await db.Academies.CountAsync(a => a.Id == scope.AcademyId);
+            var teamCount = await db.Teams.CountAsync(t => t.AcademyId == scope.AcademyId);
+            var playerCount = await db.Players.CountAsync(p => p.AcademyId == scope.AcademyId);
+            var coachCount = await db.Coaches.CountAsync(c => c.AcademyId == scope.AcademyId);
 
             return Results.Ok(new
             {
@@ -198,7 +203,7 @@ public class Program
             }
 
             var academies = await db.Academies
-                .Where(a => scope.IsAdministrator || a.Id == scope.AcademyId)
+                .Where(a => a.Id == scope.AcademyId)
                 .Include(a => a.Teams)
                 .Include(a => a.Coaches)
                 .Include(a => a.Players)
@@ -230,7 +235,7 @@ public class Program
             }
 
             var players = await db.Players
-                .Where(p => scope.IsAdministrator || p.AcademyId == scope.AcademyId)
+                .Where(p => p.AcademyId == scope.AcademyId)
                 .Include(p => p.Academy)
                 .Include(p => p.Team)
                 .OrderBy(p => p.LastName)
@@ -643,9 +648,11 @@ public class Program
             return Results.Ok(report);
         }).RequireAuthorization();
 
-        app.MapGet("/api/coaches", async (ApplicationDbContext db) =>
+        app.MapGet("/api/coaches", async (ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
+            var ourAcademyId = await ourAcademy.GetIdAsync();
             var coaches = await db.Coaches
+                .Where(c => c.AcademyId == ourAcademyId)
                 .Include(c => c.Academy)
                 .Include(c => c.Teams)
                 .OrderBy(c => c.LastName)
@@ -666,7 +673,7 @@ public class Program
             }));
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapGet("/api/coaches/{coachId:guid}", async (Guid coachId, ApplicationDbContext db) =>
+        app.MapGet("/api/coaches/{coachId:guid}", async (Guid coachId, ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
             var coach = await db.Coaches
                 .Include(c => c.Academy)
@@ -676,6 +683,11 @@ public class Program
             if (coach is null)
             {
                 return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            if (coach.AcademyId != await ourAcademy.GetIdAsync())
+            {
+                return Results.Forbid();
             }
 
             return Results.Ok(new
@@ -692,7 +704,7 @@ public class Program
             });
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapPost("/api/coaches", async (CreateCoachRequest request, ApplicationDbContext db) =>
+        app.MapPost("/api/coaches", async (CreateCoachRequest request, ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
             if (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
             {
@@ -704,16 +716,19 @@ public class Program
                 return Results.BadRequest(new { message = "Email is required." });
             }
 
-            if (request.AcademyId == Guid.Empty)
+            // Coaches always join this platform's academy; academyId may be omitted.
+            var ourAcademyId = await ourAcademy.GetIdAsync();
+            if (ourAcademyId is null)
             {
-                return Results.BadRequest(new { message = "Academy is required." });
+                return Results.Conflict(new { message = await ourAcademy.GetProblemAsync() });
             }
 
-            var academy = await db.Academies.FindAsync(request.AcademyId);
-            if (academy is null)
+            if (request.AcademyId is { } requestedAcademyId && requestedAcademyId != Guid.Empty && requestedAcademyId != ourAcademyId)
             {
-                return Results.NotFound(new { message = "Academy was not found." });
+                return Results.BadRequest(new { message = "Coaches can only be added to this platform's academy." });
             }
+
+            var academy = await db.Academies.FirstAsync(a => a.Id == ourAcademyId.Value);
 
             var emailExists = await CoachLookup.MatchingEmail(db.Coaches, request.Email).AnyAsync();
             if (emailExists)
@@ -746,7 +761,7 @@ public class Program
             });
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapPut("/api/coaches/{coachId:guid}", async (Guid coachId, UpdateCoachRequest request, ApplicationDbContext db) =>
+        app.MapPut("/api/coaches/{coachId:guid}", async (Guid coachId, UpdateCoachRequest request, ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
             var coach = await db.Coaches
                 .Include(c => c.Academy)
@@ -756,6 +771,11 @@ public class Program
             if (coach is null)
             {
                 return Results.NotFound(new { message = "Coach was not found." });
+            }
+
+            if (coach.AcademyId != await ourAcademy.GetIdAsync())
+            {
+                return Results.Forbid();
             }
 
             if (string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
@@ -777,20 +797,9 @@ public class Program
                 }
             }
 
-            if (request.AcademyId.HasValue && request.AcademyId.Value != Guid.Empty)
+            if (request.AcademyId is { } requestedAcademyId && requestedAcademyId != Guid.Empty && requestedAcademyId != coach.AcademyId)
             {
-                var academy = await db.Academies.FindAsync(request.AcademyId.Value);
-                if (academy is null)
-                {
-                    return Results.NotFound(new { message = "Academy was not found." });
-                }
-
-                if (coach.Teams.Any(t => t.AcademyId != academy.Id))
-                {
-                    return Results.BadRequest(new { message = "Coach cannot be moved to a different academy while assigned to a team from another academy." });
-                }
-
-                coach.Academy = academy;
+                return Results.BadRequest(new { message = "This platform manages a single academy. Coaches cannot be moved to another academy." });
             }
 
             coach.FirstName = request.FirstName.Trim();
@@ -814,11 +823,18 @@ public class Program
             });
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapPost("/api/coaches/{coachId:guid}/academy", async (Guid coachId, AssignAcademyRequest request, ApplicationDbContext db) =>
+        // Kept for existing clients, but only our academy is accepted: it can bring a coach recorded
+        // under a legacy academy into ours, never move one elsewhere.
+        app.MapPost("/api/coaches/{coachId:guid}/academy", async (Guid coachId, AssignAcademyRequest request, ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
             if (request.AcademyId == Guid.Empty)
             {
                 return Results.BadRequest(new { message = "Academy is required." });
+            }
+
+            if (request.AcademyId != await ourAcademy.GetIdAsync())
+            {
+                return Results.BadRequest(new { message = "This platform manages a single academy. Coaches cannot be moved to another academy." });
             }
 
             var coach = await db.Coaches
@@ -853,7 +869,7 @@ public class Program
             });
         }).RequireAuthorization("RequireAdministratorRole");
 
-        app.MapPost("/api/coaches/{coachId:guid}/team", async (Guid coachId, AssignTeamRequest request, ApplicationDbContext db) =>
+        app.MapPost("/api/coaches/{coachId:guid}/team", async (Guid coachId, AssignTeamRequest request, ApplicationDbContext db, OurAcademy ourAcademy) =>
         {
             if (request.TeamId == Guid.Empty)
             {
@@ -873,6 +889,11 @@ public class Program
             if (coach.AcademyId == Guid.Empty)
             {
                 return Results.BadRequest(new { message = "Coach must be assigned to an academy before assigning a team." });
+            }
+
+            if (coach.AcademyId != await ourAcademy.GetIdAsync())
+            {
+                return Results.Forbid();
             }
 
             var team = await db.Teams
@@ -996,7 +1017,7 @@ public class Program
             }
 
             var teams = await db.Teams
-                .Where(t => scope.IsAdministrator || t.AcademyId == scope.AcademyId)
+                .Where(t => t.AcademyId == scope.AcademyId)
                 .Include(t => t.Academy)
                 .Include(t => t.Coach)
                 .Include(t => t.Players)
@@ -1028,7 +1049,7 @@ public class Program
 
             var query = db.Matches
                 .Include(m => m.Team)
-                .Where(m => scope.IsAdministrator || m.Team.AcademyId == scope.AcademyId);
+                .Where(m => m.Team.AcademyId == scope.AcademyId);
 
             if (teamId.HasValue)
             {
@@ -1045,6 +1066,7 @@ public class Program
                 teamId = m.TeamId,
                 teamName = m.Team.Name,
                 opponent = m.Opponent,
+                isHome = m.IsHome,
                 matchDate = m.MatchDate,
                 competition = m.Competition,
                 venue = m.Venue,
@@ -1082,6 +1104,7 @@ public class Program
                 teamId = match.TeamId,
                 teamName = match.Team.Name,
                 opponent = match.Opponent,
+                isHome = match.IsHome,
                 matchDate = match.MatchDate,
                 competition = match.Competition,
                 venue = match.Venue,
@@ -1093,19 +1116,10 @@ public class Program
 
         app.MapPost("/api/matches", async (CreateMatchRequest request, ApplicationDbContext db, HttpContext httpContext) =>
         {
-            if (request.TeamId == Guid.Empty)
+            var validationError = ValidateMatchRequest(request);
+            if (validationError is not null)
             {
-                return Results.BadRequest(new { message = "Team is required." });
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Opponent))
-            {
-                return Results.BadRequest(new { message = "Opponent is required." });
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Competition))
-            {
-                return Results.BadRequest(new { message = "Competition is required." });
+                return Results.BadRequest(new { message = validationError });
             }
 
             var scope = await ResolveAcademyScopeAsync(httpContext, db);
@@ -1133,6 +1147,7 @@ public class Program
             {
                 Team = team,
                 Opponent = request.Opponent.Trim(),
+                IsHome = request.IsHome,
                 MatchDate = request.MatchDate,
                 Competition = request.Competition.Trim(),
                 Venue = string.IsNullOrWhiteSpace(request.Venue) ? null : request.Venue.Trim(),
@@ -1150,6 +1165,7 @@ public class Program
                 teamId = match.TeamId,
                 teamName = team.Name,
                 opponent = match.Opponent,
+                isHome = match.IsHome,
                 matchDate = match.MatchDate,
                 competition = match.Competition,
                 venue = match.Venue,
@@ -1161,19 +1177,10 @@ public class Program
 
         app.MapPut("/api/matches/{matchId:guid}", async (Guid matchId, CreateMatchRequest request, ApplicationDbContext db, HttpContext httpContext) =>
         {
-            if (request.TeamId == Guid.Empty)
+            var validationError = ValidateMatchRequest(request);
+            if (validationError is not null)
             {
-                return Results.BadRequest(new { message = "Team is required." });
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Opponent))
-            {
-                return Results.BadRequest(new { message = "Opponent is required." });
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Competition))
-            {
-                return Results.BadRequest(new { message = "Competition is required." });
+                return Results.BadRequest(new { message = validationError });
             }
 
             var scope = await ResolveAcademyScopeAsync(httpContext, db);
@@ -1209,6 +1216,7 @@ public class Program
 
             match.Team = team;
             match.Opponent = request.Opponent.Trim();
+            match.IsHome = request.IsHome;
             match.MatchDate = request.MatchDate;
             match.Competition = request.Competition.Trim();
             match.Venue = string.IsNullOrWhiteSpace(request.Venue) ? null : request.Venue.Trim();
@@ -1223,6 +1231,7 @@ public class Program
                 teamId = match.TeamId,
                 teamName = team.Name,
                 opponent = match.Opponent,
+                isHome = match.IsHome,
                 matchDate = match.MatchDate,
                 competition = match.Competition,
                 venue = match.Venue,
@@ -1560,7 +1569,7 @@ public class Program
         string LastName,
         string Email,
         string? Phone,
-        Guid AcademyId);
+        Guid? AcademyId);
 
     private sealed record UpdateCoachRequest(
         string FirstName,
@@ -1580,7 +1589,81 @@ public class Program
         string Competition,
         string? Venue,
         string? Result,
-        string? Notes);
+        string? Notes,
+        bool? IsHome = null);
+
+    // The opponent is an external club typed in by name; it is never looked up as an academy or
+    // team. Length limits match the database columns.
+    private static string? ValidateMatchRequest(CreateMatchRequest request)
+    {
+        if (request.TeamId == Guid.Empty)
+        {
+            return "Team is required.";
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Opponent))
+        {
+            return "Opponent is required.";
+        }
+
+        if (request.Opponent.Trim().Length > 200)
+        {
+            return "Opponent name cannot be longer than 200 characters.";
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Competition))
+        {
+            return "Competition is required.";
+        }
+
+        if (request.Competition.Trim().Length > 100)
+        {
+            return "Competition cannot be longer than 100 characters.";
+        }
+
+        if (request.MatchDate == default)
+        {
+            return "Match date and kick-off time are required.";
+        }
+
+        if (request.Venue?.Trim().Length > 200)
+        {
+            return "Venue cannot be longer than 200 characters.";
+        }
+
+        if (request.Result?.Trim().Length > 50)
+        {
+            return "Result cannot be longer than 50 characters.";
+        }
+
+        if (request.Notes?.Trim().Length > 1000)
+        {
+            return "Notes cannot be longer than 1000 characters.";
+        }
+
+        return null;
+    }
+
+    // Databases are built with EnsureCreated, which never changes an existing schema. Columns added
+    // to the model later are added here so existing databases keep working. Each step is idempotent.
+    private static async Task UpgradeSchemaAsync(ApplicationDbContext db)
+    {
+        if (db.Database.IsSqlite())
+        {
+            var hasIsHome = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM pragma_table_info('Matches') WHERE name = 'IsHome'")
+                .SingleAsync() > 0;
+
+            if (!hasIsHome)
+            {
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Matches\" ADD COLUMN \"IsHome\" INTEGER NULL");
+            }
+        }
+        else if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlRawAsync("IF COL_LENGTH('Matches', 'IsHome') IS NULL ALTER TABLE [Matches] ADD [IsHome] bit NULL");
+        }
+    }
 
     private sealed record SavePlayerMatchStatisticsRequest(
         Guid PlayerId,
@@ -1615,15 +1698,16 @@ public class Program
             return false;
         }
 
+        var ourAcademyId = await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync();
+        var player = await db.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == playerId);
+        if (player is null || player.AcademyId != ourAcademyId)
+        {
+            return false;
+        }
+
         if (httpContext.User.IsInRole("Administrator"))
         {
             return true;
-        }
-
-        var player = await db.Players.AsNoTracking().FirstOrDefaultAsync(p => p.Id == playerId);
-        if (player is null)
-        {
-            return false;
         }
 
         var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
@@ -1653,29 +1737,33 @@ public class Program
         return null;
     }
 
-    // Administrators read every academy. A Coach reads only the academy of the Coach record that
-    // matches their authenticated email. Anyone else gets no scope, so callers fail closed.
-    private sealed record AcademyScope(bool IsAdministrator, Guid AcademyId)
+    // Everyone is confined to this platform's academy. Administrators read all of it; a Coach reads
+    // it only when the Coach record that matches their authenticated email belongs to it. Anyone
+    // else gets no scope, so callers fail closed. Until the academy is set up, administrators see
+    // empty results.
+    private sealed record AcademyScope(Guid AcademyId)
     {
-        public bool CanAccess(Guid academyId) => IsAdministrator || academyId == AcademyId;
+        public bool CanAccess(Guid academyId) => academyId == AcademyId;
     }
 
     private static async Task<AcademyScope?> ResolveAcademyScopeAsync(HttpContext httpContext, ApplicationDbContext db)
     {
+        var ourAcademyId = await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync();
+
         if (httpContext.User.IsInRole("Administrator"))
         {
-            return new AcademyScope(true, Guid.Empty);
+            return new AcademyScope(ourAcademyId ?? Guid.Empty);
         }
 
         var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
-        if (!httpContext.User.IsInRole("Coach") || string.IsNullOrWhiteSpace(email))
+        if (ourAcademyId is null || !httpContext.User.IsInRole("Coach") || string.IsNullOrWhiteSpace(email))
         {
             return null;
         }
 
         var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
 
-        return coach is null || coach.AcademyId == Guid.Empty ? null : new AcademyScope(false, coach.AcademyId);
+        return coach is not null && coach.AcademyId == ourAcademyId ? new AcademyScope(ourAcademyId.Value) : null;
     }
 
     private static object MapAssessment(PlayerAssessment assessment)
@@ -1839,6 +1927,7 @@ public class Program
         var match = new Match
         {
             Opponent = "Northside FC",
+            IsHome = true,
             MatchDate = DateTime.UtcNow.AddDays(3),
             Competition = "Regional League",
             Venue = "Greenwood Stadium",

@@ -302,7 +302,7 @@ const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
             <select v-model="form.teamId" :disabled="Boolean(form.id)">
               <option value="">Select a team</option>
               <option v-for="team in activeTeams" :key="team.id" :value="team.id">
-                {{ team.name }} · {{ team.academyName }}
+                {{ team.name }} · {{ team.ageGroup }}
               </option>
               <option v-if="form.id && !activeTeams.some((team) => team.id === form.teamId)" :value="form.teamId">
                 Current team (inactive)

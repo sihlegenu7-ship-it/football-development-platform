@@ -6,6 +6,8 @@ Outside Development the API never creates a default administrator and never seed
 
 There is no public sign-up. Every account, including coaches, is created by an administrator.
 
+The platform manages **one academy** (see [Setting up the academy](#setting-up-the-academy)). Opposing clubs in fixtures are typed in by name and never need accounts or records here.
+
 ---
 
 ## How the API decides at startup
@@ -43,7 +45,40 @@ The API does not log the password.
 4. **Deploy and start the API.** On first start it creates the administrator. If it stops instead, read the error: the settings are missing or the password breaks the rules.
 5. **Sign in** with the configured email and password and confirm you reach the dashboard.
 6. **Remove the `InitialAdministrator` secrets** from the deployment and restart. They are only read when no administrator exists, so they are no longer needed. Keep the credentials in your password manager. There is no password-change feature yet, so this password stays in use.
-7. **Create the other accounts** (see below).
+7. **Set up the academy** (see below).
+8. **Create the other accounts** (see below).
+
+---
+
+## Setting up the academy
+
+The platform manages a single academy: ours. Teams, coaches, players, training, attendance, development records and fixtures all belong to it, and every account, administrators included, works only within it.
+
+**First-time setup.** Signed in as the first administrator, create the academy once:
+
+```json
+POST /api/academies
+{ "name": "<academy name>", "location": "<town>", "contactEmail": "<office email>", "contactPhone": "<phone>" }
+```
+
+After that:
+
+- Creating a second academy is refused (409).
+- `GET /api/academy` returns the academy, and the website shows its name on the dashboard.
+- Teams, coaches and players are created in the academy automatically, so leave `academyId` out of those requests. A request that names any other academy is refused (400), and coaches cannot be moved to another academy.
+- Update the academy's details with `PUT /api/academies/{id}`.
+
+Until the academy is set up, administrators see empty lists and cannot create teams, coaches or players.
+
+**Databases with several academy records.** A database created before single-academy mode may contain more than one academy record. The API then cannot tell which one is ours, so it serves no academy data and `GET /api/academy` explains the problem. Choose the right record and supply its ID:
+
+| Setting | Environment variable | Value |
+|---|---|---|
+| `Academy:Id` | `Academy__Id` | The ID of this platform's academy record. Leave it empty when the database holds a single academy. |
+
+The other academy records stay in the database untouched, but nobody can read or change them through the API. A malformed `Academy:Id` stops the API at startup.
+
+**Database upgrade.** Fixtures now record whether a match is home or away. The API adds the new `IsHome` column to an existing database automatically when it starts, so there is no migration command to run. Existing fixtures keep working and show home/away as not set until someone edits them.
 
 ---
 
@@ -89,7 +124,7 @@ POST /api/auth/users
 
 A coach login must belong to exactly one coach record.
 
-1. Create the coach record: `POST /api/coaches` with first name, last name, email and academy ID.
+1. Create the coach record: `POST /api/coaches` with first name, last name and email. The coach joins our academy automatically.
 2. Assign their team: `POST /api/coaches/{coachId}/team`.
 3. Create the login with the **same email**:
 

@@ -9,6 +9,10 @@ public static class AcademyTeamManagementEndpoints
 {
     public static IEndpointRouteBuilder MapAcademyTeamManagementEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/api/academy", GetOurAcademyAsync)
+            .RequireAuthorization(policy => policy.RequireRole("Administrator", "Coach"))
+            .WithName("GetOurAcademy");
+
         var academyReaders = app.MapGroup("/api/academies")
             .RequireAuthorization(policy => policy.RequireRole("Administrator", "Coach"));
         academyReaders.MapGet("/{academyId:guid}", GetAcademyAsync).WithName("GetAcademy");
@@ -48,12 +52,39 @@ public static class AcademyTeamManagementEndpoints
         return Results.Ok(await MapAcademyAsync(db, academy));
     }
 
+    // This platform's academy, for the website header and dashboard.
+    private static async Task<IResult> GetOurAcademyAsync(ApplicationDbContext db, HttpContext httpContext, OurAcademy ourAcademy)
+    {
+        var ourAcademyId = await ourAcademy.GetIdAsync();
+        if (ourAcademyId is null)
+        {
+            var problem = await ourAcademy.GetProblemAsync();
+            return await db.Academies.AnyAsync()
+                ? Results.Conflict(new { message = problem })
+                : Results.NotFound(new { message = problem });
+        }
+
+        if (!await CanViewAcademyAsync(httpContext, db, ourAcademyId.Value))
+        {
+            return Results.Forbid();
+        }
+
+        var academy = await db.Academies.FirstAsync(a => a.Id == ourAcademyId.Value);
+        return Results.Ok(await MapAcademyAsync(db, academy));
+    }
+
+    // The platform manages a single academy, created once by the first administrator.
     private static async Task<IResult> CreateAcademyAsync(SaveAcademyRequest request, ApplicationDbContext db)
     {
         var errors = AcademyManagementRules.ValidateAcademyDetails(request.Name, request.Description, request.Location, request.ContactEmail, request.ContactPhone);
         if (errors.Count > 0)
         {
             return ValidationFailed(errors);
+        }
+
+        if (await db.Academies.AnyAsync())
+        {
+            return Results.Conflict(new { message = "This platform manages a single academy, and it has already been set up." });
         }
 
         var name = request.Name!.Trim();
@@ -79,7 +110,7 @@ public static class AcademyTeamManagementEndpoints
         return Results.Created($"/api/academies/{academy.Id}", await MapAcademyAsync(db, academy));
     }
 
-    private static async Task<IResult> UpdateAcademyAsync(Guid academyId, SaveAcademyRequest request, ApplicationDbContext db)
+    private static async Task<IResult> UpdateAcademyAsync(Guid academyId, SaveAcademyRequest request, ApplicationDbContext db, OurAcademy ourAcademy)
     {
         var errors = AcademyManagementRules.ValidateAcademyDetails(request.Name, request.Description, request.Location, request.ContactEmail, request.ContactPhone);
         if (errors.Count > 0)
@@ -91,6 +122,11 @@ public static class AcademyTeamManagementEndpoints
         if (academy is null)
         {
             return AcademyNotFound();
+        }
+
+        if (academy.Id != await ourAcademy.GetIdAsync())
+        {
+            return Results.Forbid();
         }
 
         var name = request.Name!.Trim();
@@ -110,12 +146,17 @@ public static class AcademyTeamManagementEndpoints
         return Results.Ok(await MapAcademyAsync(db, academy));
     }
 
-    private static async Task<IResult> DeactivateAcademyAsync(Guid academyId, ApplicationDbContext db)
+    private static async Task<IResult> DeactivateAcademyAsync(Guid academyId, ApplicationDbContext db, OurAcademy ourAcademy)
     {
         var academy = await db.Academies.FirstOrDefaultAsync(a => a.Id == academyId);
         if (academy is null)
         {
             return AcademyNotFound();
+        }
+
+        if (academy.Id != await ourAcademy.GetIdAsync())
+        {
+            return Results.Forbid();
         }
 
         if (academy.IsActive)
@@ -143,7 +184,8 @@ public static class AcademyTeamManagementEndpoints
         return Results.Ok(await MapTeamAsync(db, team));
     }
 
-    private static async Task<IResult> CreateTeamAsync(CreateTeamRequest request, ApplicationDbContext db)
+    // Teams always belong to this platform's academy; academyId may be omitted.
+    private static async Task<IResult> CreateTeamAsync(CreateTeamRequest request, ApplicationDbContext db, OurAcademy ourAcademy)
     {
         var errors = AcademyManagementRules.ValidateTeamDetails(request.Name, request.AgeGroup);
         if (errors.Count > 0)
@@ -151,16 +193,18 @@ public static class AcademyTeamManagementEndpoints
             return ValidationFailed(errors);
         }
 
-        if (!request.AcademyId.HasValue || request.AcademyId.Value == Guid.Empty)
+        var ourAcademyId = await ourAcademy.GetIdAsync();
+        if (ourAcademyId is null)
         {
-            return ValidationFailed("academyId", "Academy is required.");
+            return Results.Conflict(new { message = await ourAcademy.GetProblemAsync() });
         }
 
-        var academy = await db.Academies.FirstOrDefaultAsync(a => a.Id == request.AcademyId.Value);
-        if (academy is null)
+        if (request.AcademyId is { } requestedAcademyId && requestedAcademyId != Guid.Empty && requestedAcademyId != ourAcademyId)
         {
-            return AcademyNotFound();
+            return ValidationFailed("academyId", "Teams can only be created in this platform's academy.");
         }
+
+        var academy = await db.Academies.FirstAsync(a => a.Id == ourAcademyId.Value);
 
         var creationError = AcademyManagementRules.ValidateTeamCreation(academy);
         if (creationError is not null)
@@ -206,7 +250,7 @@ public static class AcademyTeamManagementEndpoints
         return Results.Created($"/api/teams/{team.Id}", await MapTeamAsync(db, team));
     }
 
-    private static async Task<IResult> UpdateTeamAsync(Guid teamId, UpdateTeamRequest request, ApplicationDbContext db)
+    private static async Task<IResult> UpdateTeamAsync(Guid teamId, UpdateTeamRequest request, ApplicationDbContext db, OurAcademy ourAcademy)
     {
         var errors = AcademyManagementRules.ValidateTeamDetails(request.Name, request.AgeGroup);
         if (errors.Count > 0)
@@ -218,6 +262,11 @@ public static class AcademyTeamManagementEndpoints
         if (team is null)
         {
             return TeamNotFound();
+        }
+
+        if (team.AcademyId != await ourAcademy.GetIdAsync())
+        {
+            return Results.Forbid();
         }
 
         var name = request.Name!.Trim();
@@ -234,12 +283,17 @@ public static class AcademyTeamManagementEndpoints
         return Results.Ok(await MapTeamAsync(db, team));
     }
 
-    private static async Task<IResult> DeactivateTeamAsync(Guid teamId, ApplicationDbContext db)
+    private static async Task<IResult> DeactivateTeamAsync(Guid teamId, ApplicationDbContext db, OurAcademy ourAcademy)
     {
         var team = await LoadTeamAsync(db, teamId);
         if (team is null)
         {
             return TeamNotFound();
+        }
+
+        if (team.AcademyId != await ourAcademy.GetIdAsync())
+        {
+            return Results.Forbid();
         }
 
         if (team.IsActive)
@@ -259,9 +313,15 @@ public static class AcademyTeamManagementEndpoints
             .FirstOrDefaultAsync(t => t.Id == teamId);
     }
 
-    // Administrators can view every academy and team. Coaches can view records in their own academy.
+    // Only this platform's academy and its teams are visible. Administrators view all of it;
+    // coaches view it when their Coach record belongs to it.
     private static async Task<bool> CanViewAcademyAsync(HttpContext httpContext, ApplicationDbContext db, Guid academyId)
     {
+        if (academyId != await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync())
+        {
+            return false;
+        }
+
         if (httpContext.User.IsInRole("Administrator"))
         {
             return true;

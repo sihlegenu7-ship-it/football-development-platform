@@ -1,4 +1,5 @@
 import type {
+  AcademySummary,
   ApiHealthResponse,
   ApiOverviewResponse,
   ApiValidationError,
@@ -125,6 +126,16 @@ export async function fetchTeamAttendanceSummary(teamId: string): Promise<Attend
   const { apiBaseUrl } = useBackendConfig();
 
   return await $fetch<AttendanceStatisticsSummary>(`${apiBaseUrl}/api/attendance/team/${teamId}`, withAuthHeaders({
+    method: 'GET',
+    retry: 0,
+  }));
+}
+
+// The single academy this platform manages.
+export async function fetchAcademy(): Promise<AcademySummary> {
+  const { apiBaseUrl } = useBackendConfig();
+
+  return await $fetch<AcademySummary>(`${apiBaseUrl}/api/academy`, withAuthHeaders({
     method: 'GET',
     retry: 0,
   }));

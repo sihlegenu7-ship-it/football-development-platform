@@ -105,7 +105,7 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var academy = await SeedAcademyAsync();
         var team = await SeedTeamAsync(academy.Id, coachId: null);
         var inactiveTeam = await SeedTeamAsync(academy.Id, coachId: null, isActive: false);
-        var otherAcademyCoach = await SeedCoachAsync((await SeedAcademyAsync()).Id, PlaceholderEmail());
+        var otherAcademyCoach = await SeedCoachAsync((await SeedForeignAcademyAsync()).Id, PlaceholderEmail());
         var sameAcademyCoach = await SeedCoachAsync(academy.Id, PlaceholderEmail());
 
         using var client = AuthorizedClient(admin.Token);
@@ -142,7 +142,7 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var academy = await SeedAcademyAsync();
         await SeedCoachAsync(academy.Id, coachUser.Email);
         var otherCoachTeam = await SeedTeamAsync(academy.Id, (await SeedCoachAsync(academy.Id, PlaceholderEmail())).Id);
-        var otherAcademyTeam = await SeedTeamAsync((await SeedAcademyAsync()).Id, coachId: null);
+        var otherAcademyTeam = await SeedTeamAsync((await SeedForeignAcademyAsync()).Id, coachId: null);
 
         var noRecordUser = await RegisterAndLoginAsync("Coach");
 
@@ -201,7 +201,7 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var ownSession = await SeedSessionAsync((await SeedTeamAsync(academy.Id, coach.Id)).Id, coach.Id);
         var otherCoach = await SeedCoachAsync(academy.Id, PlaceholderEmail());
         var otherSession = await SeedSessionAsync((await SeedTeamAsync(academy.Id, otherCoach.Id)).Id, otherCoach.Id);
-        var otherAcademyCoach = await SeedCoachAsync((await SeedAcademyAsync()).Id, PlaceholderEmail());
+        var otherAcademyCoach = await SeedCoachAsync((await SeedForeignAcademyAsync()).Id, PlaceholderEmail());
 
         using var client = AuthorizedClient(coachUser.Token);
 
@@ -304,7 +304,7 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var sameAcademyPlayer = await SeedPlayerAsync(academy.Id, sameAcademyTeam.Id);
         var sameAcademySession = await SeedSessionAsync(sameAcademyTeam.Id, otherCoach.Id);
 
-        var otherAcademy = await SeedAcademyAsync();
+        var otherAcademy = await SeedForeignAcademyAsync();
         var otherAcademyTeam = await SeedTeamAsync(otherAcademy.Id, coachId: null);
         var otherAcademySession = await SeedSessionAsync(otherAcademyTeam.Id, coachId: null);
 
@@ -358,7 +358,7 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var sameAcademyTeam = await SeedTeamAsync(academy.Id, coachId: null);
         var ownSession = await SeedSessionAsync(ownTeam.Id, coach.Id);
         var sameAcademySession = await SeedSessionAsync(sameAcademyTeam.Id, coachId: null);
-        var otherAcademySession = await SeedSessionAsync((await SeedTeamAsync((await SeedAcademyAsync()).Id, coachId: null)).Id, coachId: null);
+        var otherAcademySession = await SeedSessionAsync((await SeedTeamAsync((await SeedForeignAcademyAsync()).Id, coachId: null)).Id, coachId: null);
 
         using var coachClient = AuthorizedClient(coachUser.Token);
         var coachList = await coachClient.GetFromJsonAsync<List<SessionResponse>>("/api/training/sessions");
@@ -373,7 +373,9 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         var admin = await RegisterAndLoginAsync("Administrator");
         using var adminClient = AuthorizedClient(admin.Token);
         var adminList = await adminClient.GetFromJsonAsync<List<SessionResponse>>("/api/training/sessions");
-        Assert.Contains(adminList!, s => s.Id == otherAcademySession.Id);
+        Assert.Contains(adminList!, s => s.Id == ownSession.Id);
+        Assert.Contains(adminList!, s => s.Id == sameAcademySession.Id);
+        Assert.DoesNotContain(adminList!, s => s.Id == otherAcademySession.Id);
     }
 
     private static object ValidSession(Guid teamId, Guid? coachId = null) => new
@@ -429,15 +431,20 @@ public class TrainingManagementTests : IClassFixture<WebApplicationFactory<Progr
         return login;
     }
 
+    // This platform's academy. Tests seed their teams, coaches and players into it.
     private async Task<Academy> SeedAcademyAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.OurAcademyAsync(db);
+    }
 
-        var academy = new Academy { Name = Placeholder("Academy"), ContactEmail = PlaceholderEmail(), IsActive = true };
-        db.Academies.Add(academy);
-        await db.SaveChangesAsync();
-        return academy;
+    // Another academy row, standing for data outside this platform's academy.
+    private async Task<Academy> SeedForeignAcademyAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.AddForeignAcademyAsync(db);
     }
 
     private async Task<Coach> SeedCoachAsync(Guid academyId, string email)

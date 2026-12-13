@@ -33,13 +33,8 @@ public static class TrainingManagementEndpoints
             return Results.Forbid();
         }
 
-        var query = SessionsWithDetails(db);
-
-        if (!manager.IsAdministrator)
-        {
-            var academyId = manager.Coach!.AcademyId;
-            query = query.Where(ts => ts.Team.AcademyId == academyId);
-        }
+        var academyId = manager.AcademyId;
+        var query = SessionsWithDetails(db).Where(ts => ts.Team.AcademyId == academyId);
 
         if (teamId.HasValue)
         {
@@ -344,9 +339,15 @@ public static class TrainingManagementEndpoints
 
     private static async Task<TrainingManager?> ResolveManagerAsync(HttpContext httpContext, ApplicationDbContext db)
     {
+        var ourAcademyId = await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync();
+        if (ourAcademyId is null)
+        {
+            return null;
+        }
+
         if (httpContext.User.IsInRole("Administrator"))
         {
-            return new TrainingManager(true, null);
+            return new TrainingManager(true, null, ourAcademyId.Value);
         }
 
         var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
@@ -356,7 +357,7 @@ public static class TrainingManagementEndpoints
         }
 
         var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
-        return coach is null ? null : new TrainingManager(false, coach);
+        return coach is null || coach.AcademyId != ourAcademyId ? null : new TrainingManager(false, coach, ourAcademyId.Value);
     }
 
     private static string? TrimToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -396,13 +397,14 @@ public static class TrainingManagementEndpoints
         };
     }
 
-    // Administrators manage all training. Coaches manage sessions and attendance for the
-    // teams they coach and may view training across their own academy.
-    private sealed record TrainingManager(bool IsAdministrator, Coach? Coach)
+    // Everything is confined to this platform's academy. Administrators manage all of its training.
+    // Coaches manage sessions and attendance for the teams they coach and may view all of it.
+    private sealed record TrainingManager(bool IsAdministrator, Coach? Coach, Guid AcademyId)
     {
-        public bool CanManageTeam(Team team) => IsAdministrator || (Coach is not null && team.CoachId == Coach.Id);
+        public bool CanManageTeam(Team team) =>
+            team.AcademyId == AcademyId && (IsAdministrator || (Coach is not null && team.CoachId == Coach.Id));
 
-        public bool CanViewAcademy(Guid academyId) => IsAdministrator || (Coach is not null && Coach.AcademyId == academyId);
+        public bool CanViewAcademy(Guid academyId) => academyId == AcademyId;
     }
 
     private sealed record CreateTrainingSessionRequest(

@@ -189,11 +189,27 @@ export interface PlayerProfileMatch {
   assists: number;
 }
 
+export interface AcademySummary {
+  id: string;
+  name: string;
+  description?: string | null;
+  location?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  isActive: boolean;
+  teamCount: number;
+  coachCount: number;
+  playerCount: number;
+}
+
 export interface MatchSummary {
   id: string;
   teamId: string;
   teamName: string;
+  // An external club entered by name; it has no account or team on this platform.
   opponent: string;
+  // Null for fixtures recorded before home/away was tracked.
+  isHome?: boolean | null;
   matchDate: string;
   competition: string;
   venue?: string | null;
@@ -205,6 +221,7 @@ export interface MatchSummary {
 export interface CreateMatchRequest {
   teamId: string;
   opponent: string;
+  isHome?: boolean | null;
   matchDate: string;
   competition: string;
   venue?: string | null;

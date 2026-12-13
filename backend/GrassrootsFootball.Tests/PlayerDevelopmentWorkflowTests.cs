@@ -28,7 +28,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Coach_Can_Create_And_List_Assessments_For_Authorized_Player()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.assessment@example.com");
-        var academy = await SeedAcademyAsync("Authorized Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Assessment", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U15 Blue");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Liam", "Smith");
@@ -64,7 +64,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Assessment_History_Preserves_Multiple_Assessments()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.history@example.com");
-        var academy = await SeedAcademyAsync("History Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "History", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U17 Gold");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Aiden", "Morel");
@@ -104,7 +104,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Coach_Can_Update_Existing_Assessment_Without_Losing_History()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.update@example.com");
-        var academy = await SeedAcademyAsync("Update Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Update", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U13 Red");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Neo", "Khumalo");
@@ -166,7 +166,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Invalid_Assessment_Data_Is_Rejected()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.invalid@example.com");
-        var academy = await SeedAcademyAsync("Invalid Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Invalid", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U15 Development");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Sipho", "Ndlovu");
@@ -201,13 +201,13 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Unauthorized_Coach_Cannot_Manage_Other_Academy_Player()
     {
         var authorizedUser = await RegisterAndLoginAsync("Coach", "coach.authorized.other@example.com");
-        var academy = await SeedAcademyAsync("Authorized Academy B");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Other", authorizedUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U16 Blue");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Mpho", "Dlamini");
 
         var outsiderUser = await RegisterAndLoginAsync("Coach", "coach.outsider@example.com");
-        var outsiderAcademy = await SeedAcademyAsync("Outsider Academy");
+        var outsiderAcademy = await SeedForeignAcademyAsync();
         var outsiderCoach = await SeedCoachAsync(outsiderAcademy.Id, "Coach", "Outsider", outsiderUser.Email);
         var outsiderTeam = await SeedTeamAsync(outsiderAcademy.Id, outsiderCoach.Id, "U16 Red");
         var outsiderPlayer = await SeedPlayerAsync(outsiderAcademy.Id, outsiderTeam.Id, "Thabo", "Mokoena");
@@ -226,15 +226,16 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
+        // A coach recorded under another academy has no access at all, not even to that academy's players.
         var unauthorizedPlayerResponse = await client.GetAsync($"/api/players/{outsiderPlayer.Id}/assessments");
-        Assert.Equal(HttpStatusCode.OK, unauthorizedPlayerResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorizedPlayerResponse.StatusCode);
     }
 
     [Fact]
     public async Task Administrator_Without_Coach_Record_Cannot_Assign_Arbitrary_Academy_Coach()
     {
         var adminUser = await RegisterAndLoginAsync("Administrator", "admin.nocoach@example.com");
-        var academy = await SeedAcademyAsync("Admin Coach Safety Academy");
+        var academy = await SeedAcademyAsync();
         var academyCoach = await SeedCoachAsync(academy.Id, "Coach", "Academy", "academy.coach@example.com");
         var team = await SeedTeamAsync(academy.Id, academyCoach.Id, "U16 Black");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Lethabo", "Mokoena");
@@ -284,7 +285,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Authorized_Coach_Can_Create_And_Update_Development_Goal()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.goal@example.com");
-        var academy = await SeedAcademyAsync("Goal Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Goal", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U15 Gold");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Kagiso", "Ndlovu");
@@ -341,7 +342,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Invalid_Goal_Data_Is_Rejected()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.goal.invalid@example.com");
-        var academy = await SeedAcademyAsync("Goal Invalid Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "GoalInvalid", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U13 Blue");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Nkosinathi", "Mokoena");
@@ -396,7 +397,7 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
     public async Task Player_Profile_Reflects_Stored_Assessment_And_Goal_Data()
     {
         var coachUser = await RegisterAndLoginAsync("Coach", "coach.profile.data@example.com");
-        var academy = await SeedAcademyAsync("Profile Academy");
+        var academy = await SeedAcademyAsync();
         var coach = await SeedCoachAsync(academy.Id, "Coach", "Profile", coachUser.Email);
         var team = await SeedTeamAsync(academy.Id, coach.Id, "U17 Blue");
         var player = await SeedPlayerAsync(academy.Id, team.Id, "Musa", "Molefe");
@@ -460,24 +461,20 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
         return loginContent;
     }
 
-    private async Task<Academy> SeedAcademyAsync(string name)
+    // This platform's academy. Tests seed their teams, coaches and players into it.
+    private async Task<Academy> SeedAcademyAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.OurAcademyAsync(db);
+    }
 
-        var academy = new Academy
-        {
-            Name = name,
-            Description = "Testing academy",
-            Location = "Cape Town",
-            ContactEmail = $"{Guid.NewGuid():N}@example.com",
-            IsActive = true,
-        };
-
-        db.Academies.Add(academy);
-        await db.SaveChangesAsync();
-
-        return academy;
+    // Another academy row, standing for data outside this platform's academy.
+    private async Task<Academy> SeedForeignAcademyAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await TestDatabase.AddForeignAcademyAsync(db);
     }
 
     private async Task<Coach> SeedCoachAsync(Guid academyId, string firstName, string lastName, string email)
