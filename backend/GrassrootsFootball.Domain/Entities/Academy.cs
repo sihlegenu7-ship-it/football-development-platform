@@ -8,6 +8,12 @@ public class Academy
     public string? Location { get; set; }
     public string? ContactEmail { get; set; }
     public string? ContactPhone { get; set; }
+
+    // Optional branding, shown only in this academy's own areas of the platform:
+    // a logo (site path such as /images/club/crest.png, or an https address) and a #RRGGBB colour.
+    public string? LogoUrl { get; set; }
+    public string? BrandColour { get; set; }
+
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

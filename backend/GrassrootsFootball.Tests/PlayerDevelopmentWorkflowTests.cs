@@ -226,9 +226,9 @@ public class PlayerDevelopmentWorkflowTests : IClassFixture<WebApplicationFactor
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
-        // A coach recorded under another academy has no access at all, not even to that academy's players.
-        var unauthorizedPlayerResponse = await client.GetAsync($"/api/players/{outsiderPlayer.Id}/assessments");
-        Assert.Equal(HttpStatusCode.Forbidden, unauthorizedPlayerResponse.StatusCode);
+        // Each academy is separate: the outsider coach still works with their own academy's players.
+        var ownPlayerResponse = await client.GetAsync($"/api/players/{outsiderPlayer.Id}/assessments");
+        Assert.Equal(HttpStatusCode.OK, ownPlayerResponse.StatusCode);
     }
 
     [Fact]

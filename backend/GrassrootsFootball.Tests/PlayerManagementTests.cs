@@ -35,6 +35,10 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         var update = await client.PutAsJsonAsync($"/api/players/{playerId}", new { firstName = Placeholder("First"), lastName = Placeholder("Last") });
         var assign = await client.PostAsJsonAsync($"/api/players/{playerId}/team", new { teamId = Guid.NewGuid() });
         var deactivate = await client.PostAsync($"/api/players/{playerId}/deactivate", null);
+        var reactivate = await client.PostAsync($"/api/players/{playerId}/reactivate", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, reactivate.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/players/{playerId}/match-stats")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsJsonAsync($"/api/players/{playerId}/match-stats/{Guid.NewGuid()}", new { goals = 1 })).StatusCode);
 
         Assert.Equal(HttpStatusCode.Unauthorized, create.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, get.StatusCode);
@@ -421,6 +425,292 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    [Fact]
+    public async Task Reactivating_Player_Restores_Them_With_History_And_Team()
+    {
+        var coachUser = await RegisterAndLoginAsync("Coach");
+        var academy = await SeedAcademyAsync();
+        var coach = await SeedCoachAsync(academy.Id, coachUser.Email);
+        var team = await SeedTeamAsync(academy.Id, coach.Id);
+        var player = await SeedPlayerAsync(academy.Id, team.Id);
+        var history = await SeedHistoryAsync(player.Id, team.Id, coach.Id);
+
+        using var client = AuthorizedClient(coachUser.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/players/{player.Id}/deactivate", null)).StatusCode);
+
+        var response = await client.PostAsync($"/api/players/{player.Id}/reactivate", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var reactivated = await response.Content.ReadFromJsonAsync<PlayerResponse>();
+        Assert.True(reactivated!.IsActive);
+        Assert.Equal(team.Id, reactivated.TeamId);
+        await AssertHistoryPreservedAsync(player.Id, team.Id, history);
+
+        // Repeating it changes nothing; an unknown player is not found.
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/players/{player.Id}/reactivate", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"/api/players/{Guid.NewGuid()}/reactivate", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reactivated_Player_Whose_Team_Was_Deactivated_Comes_Back_Without_Team()
+    {
+        var admin = await RegisterAndLoginAsync("Administrator");
+        var academy = await SeedAcademyAsync();
+        var team = await SeedTeamAsync(academy.Id, coachId: null);
+        var player = await SeedPlayerAsync(academy.Id, team.Id);
+
+        using var client = AuthorizedClient(admin.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/players/{player.Id}/deactivate", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/teams/{team.Id}/deactivate", null)).StatusCode);
+
+        var reactivated = await (await client.PostAsync($"/api/players/{player.Id}/reactivate", null)).Content.ReadFromJsonAsync<PlayerResponse>();
+
+        Assert.True(reactivated!.IsActive);
+        Assert.Null(reactivated.TeamId);
+    }
+
+    [Fact]
+    public async Task Coach_Cannot_Reactivate_Player_From_Another_Coaches_Team()
+    {
+        var coachUser = await RegisterAndLoginAsync("Coach");
+        var academy = await SeedAcademyAsync();
+        await SeedCoachAsync(academy.Id, coachUser.Email);
+        var otherCoach = await SeedCoachAsync(academy.Id, PlaceholderEmail());
+        var otherTeam = await SeedTeamAsync(academy.Id, otherCoach.Id);
+        var player = await SeedPlayerAsync(academy.Id, otherTeam.Id);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            (await db.Players.FirstAsync(p => p.Id == player.Id)).Deactivate();
+            await db.SaveChangesAsync();
+        }
+
+        using var client = AuthorizedClient(coachUser.Token);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/players/{player.Id}/reactivate", null)).StatusCode);
+        Assert.False((await LoadPlayerAsync(player.Id)).IsActive);
+    }
+
+    [Fact]
+    public async Task Player_Position_Is_Saved_And_Validated()
+    {
+        var admin = await RegisterAndLoginAsync("Administrator");
+        var academy = await SeedAcademyAsync();
+        var team = await SeedTeamAsync(academy.Id, coachId: null);
+        using var client = AuthorizedClient(admin.Token);
+
+        var create = await client.PostAsJsonAsync("/api/players", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), teamId = team.Id, position = "goalkeeper" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = await create.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Goalkeeper", created.GetProperty("position").GetString());
+        var playerId = created.GetProperty("id").GetGuid();
+
+        var invalid = await client.PutAsJsonAsync($"/api/players/{playerId}", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), position = "Striker" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("position", await ReadErrorsAsync(invalid));
+
+        var changed = await client.PutAsJsonAsync($"/api/players/{playerId}", new { firstName = Placeholder("First"), lastName = Placeholder("Last"), position = "Forward" });
+        Assert.Equal("Forward", (await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("position").GetString());
+        Assert.Equal("Forward", (await LoadPlayerAsync(playerId)).Position);
+    }
+
+    [Fact]
+    public async Task Own_Coach_Records_Goals_Assists_And_Goalkeeper_Clean_Sheets()
+    {
+        var coachUser = await RegisterAndLoginAsync("Coach");
+        var academy = await SeedAcademyAsync();
+        var coach = await SeedCoachAsync(academy.Id, coachUser.Email);
+        var team = await SeedTeamAsync(academy.Id, coach.Id);
+        var keeper = await SeedPlayerAsync(academy.Id, team.Id, PlayerManagementRules.Goalkeeper);
+        var striker = await SeedPlayerAsync(academy.Id, team.Id, "Forward");
+        var played = await SeedMatchAsync(team.Id, DateTime.UtcNow.AddDays(-3));
+        var secondPlayed = await SeedMatchAsync(team.Id, DateTime.UtcNow.AddDays(-10));
+        var future = await SeedMatchAsync(team.Id, DateTime.UtcNow.AddDays(5));
+
+        using var client = AuthorizedClient(coachUser.Token);
+
+        var before = await (await client.GetAsync($"/api/players/{keeper.Id}/match-stats")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(before.GetProperty("canEdit").GetBoolean());
+        Assert.True(before.GetProperty("isGoalkeeper").GetBoolean());
+        var available = before.GetProperty("availableMatches").EnumerateArray().Select(m => m.GetProperty("matchId").GetGuid()).ToList();
+        Assert.Equal(new[] { played.Id, secondPlayed.Id }, available);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/players/{keeper.Id}/match-stats/{played.Id}", new { goals = 0, assists = 1, cleanSheet = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/players/{keeper.Id}/match-stats/{secondPlayed.Id}", new { goals = 0, assists = 0, cleanSheet = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/players/{striker.Id}/match-stats/{played.Id}", new { goals = 2, assists = 1, cleanSheet = false })).StatusCode);
+
+        // Saving again updates the same record rather than adding another.
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/players/{striker.Id}/match-stats/{played.Id}", new { goals = 3, assists = 1, cleanSheet = false })).StatusCode);
+
+        var keeperStats = await (await client.GetAsync($"/api/players/{keeper.Id}/match-stats")).Content.ReadFromJsonAsync<JsonElement>();
+        var keeperTotals = keeperStats.GetProperty("totals");
+        Assert.Equal(2, keeperTotals.GetProperty("matches").GetInt32());
+        Assert.Equal(2, keeperTotals.GetProperty("cleanSheets").GetInt32());
+        Assert.Equal(1, keeperTotals.GetProperty("assists").GetInt32());
+        Assert.Empty(keeperStats.GetProperty("availableMatches").EnumerateArray());
+
+        var strikerTotals = (await (await client.GetAsync($"/api/players/{striker.Id}/match-stats")).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totals");
+        Assert.Equal(1, strikerTotals.GetProperty("matches").GetInt32());
+        Assert.Equal(3, strikerTotals.GetProperty("goals").GetInt32());
+        Assert.Equal(0, strikerTotals.GetProperty("cleanSheets").GetInt32());
+
+        // Clean sheets are for goalkeepers only, and stats only for matches already played.
+        var outfieldCleanSheet = await client.PutAsJsonAsync($"/api/players/{striker.Id}/match-stats/{secondPlayed.Id}", new { goals = 0, assists = 0, cleanSheet = true });
+        Assert.Equal(HttpStatusCode.BadRequest, outfieldCleanSheet.StatusCode);
+        Assert.Contains("cleanSheet", await ReadErrorsAsync(outfieldCleanSheet));
+
+        var futureMatch = await client.PutAsJsonAsync($"/api/players/{striker.Id}/match-stats/{future.Id}", new { goals = 1, assists = 0, cleanSheet = false });
+        Assert.Equal(HttpStatusCode.BadRequest, futureMatch.StatusCode);
+        Assert.Contains("matchId", await ReadErrorsAsync(futureMatch));
+
+        var tooMany = await client.PutAsJsonAsync($"/api/players/{striker.Id}/match-stats/{secondPlayed.Id}", new { goals = 99, assists = -1, cleanSheet = false });
+        var tooManyErrors = await ReadErrorsAsync(tooMany);
+        Assert.Contains("goals", tooManyErrors);
+        Assert.Contains("assists", tooManyErrors);
+
+        // Removing a record takes it out of the totals.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/players/{keeper.Id}/match-stats/{secondPlayed.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/players/{keeper.Id}/match-stats/{secondPlayed.Id}")).StatusCode);
+        var afterDelete = (await (await client.GetAsync($"/api/players/{keeper.Id}/match-stats")).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totals");
+        Assert.Equal(1, afterDelete.GetProperty("cleanSheets").GetInt32());
+    }
+
+    [Fact]
+    public async Task Other_Coaches_Can_See_But_Not_Change_Match_Stats()
+    {
+        var coachUser = await RegisterAndLoginAsync("Coach");
+        var academy = await SeedAcademyAsync();
+        await SeedCoachAsync(academy.Id, coachUser.Email);
+        var otherCoach = await SeedCoachAsync(academy.Id, PlaceholderEmail());
+        var otherTeam = await SeedTeamAsync(academy.Id, otherCoach.Id);
+        var ownTeam = await SeedTeamAsync(academy.Id, coachId: null);
+        var player = await SeedPlayerAsync(academy.Id, otherTeam.Id, PlayerManagementRules.Goalkeeper);
+        var match = await SeedMatchAsync(otherTeam.Id, DateTime.UtcNow.AddDays(-2));
+        var unrelatedMatch = await SeedMatchAsync(ownTeam.Id, DateTime.UtcNow.AddDays(-2));
+
+        using var client = AuthorizedClient(coachUser.Token);
+
+        var view = await client.GetAsync($"/api/players/{player.Id}/match-stats");
+        Assert.Equal(HttpStatusCode.OK, view.StatusCode);
+        var stats = await view.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(stats.GetProperty("canEdit").GetBoolean());
+        Assert.Empty(stats.GetProperty("availableMatches").EnumerateArray());
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/api/players/{player.Id}/match-stats/{match.Id}", new { goals = 1, assists = 0, cleanSheet = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync($"/api/players/{player.Id}/match-stats/{match.Id}")).StatusCode);
+
+        // Even an administrator cannot record stats against another team's match.
+        var admin = await RegisterAndLoginAsync("Administrator");
+        using var adminClient = AuthorizedClient(admin.Token);
+        var wrongTeam = await adminClient.PutAsJsonAsync($"/api/players/{player.Id}/match-stats/{unrelatedMatch.Id}", new { goals = 1, assists = 0, cleanSheet = false });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongTeam.StatusCode);
+        Assert.Contains("matchId", await ReadErrorsAsync(wrongTeam));
+
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.PutAsJsonAsync($"/api/players/{player.Id}/match-stats/{Guid.NewGuid()}", new { goals = 1, assists = 0, cleanSheet = false })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Own_Coach_Can_Record_Guardian_And_Consent_But_Other_Coaches_Cannot_See_It()
+    {
+        var coachUser = await RegisterAndLoginAsync("Coach");
+        var otherCoachUser = await RegisterAndLoginAsync("Coach");
+        var academy = await SeedAcademyAsync();
+        var coach = await SeedCoachAsync(academy.Id, coachUser.Email);
+        await SeedCoachAsync(academy.Id, otherCoachUser.Email);
+        var team = await SeedTeamAsync(academy.Id, coach.Id);
+        var player = await SeedPlayerAsync(academy.Id, team.Id);
+        var consentDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-3);
+
+        using var client = AuthorizedClient(coachUser.Token);
+        var save = await client.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new
+        {
+            guardianName = " Guardian Example ",
+            guardianRelationship = "Mother",
+            guardianPhone = "073 000 0000",
+            guardianEmail = "",
+            consentGiven = true,
+            consentDate,
+        });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+
+        var stored = await LoadPlayerAsync(player.Id);
+        Assert.Equal("Guardian Example", stored.GuardianName);
+        Assert.Null(stored.GuardianEmail);
+        Assert.True(stored.ConsentGiven);
+        Assert.Equal(consentDate, stored.ConsentDate);
+
+        using var readBack = JsonDocument.Parse(await client.GetStringAsync($"/api/players/{player.Id}/guardian"));
+        Assert.Equal("073 000 0000", readBack.RootElement.GetProperty("guardianPhone").GetString());
+
+        // Another coach sees that consent is recorded, but never the guardian's details.
+        using var otherClient = AuthorizedClient(otherCoachUser.Token);
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherClient.GetAsync($"/api/players/{player.Id}/guardian")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await otherClient.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new { consentGiven = false })).StatusCode);
+
+        var list = await otherClient.GetStringAsync("/api/players");
+        using var listed = JsonDocument.Parse(list);
+        var row = listed.RootElement.EnumerateArray().Single(p => p.GetProperty("id").GetGuid() == player.Id);
+        Assert.True(row.GetProperty("consentGiven").GetBoolean());
+        Assert.DoesNotContain("073 000 0000", list);
+        Assert.DoesNotContain("Guardian Example", list);
+    }
+
+    [Fact]
+    public async Task Consent_Needs_Guardian_Contact_And_A_Past_Date_And_Can_Be_Withdrawn()
+    {
+        var admin = await RegisterAndLoginAsync("Administrator");
+        var academy = await SeedAcademyAsync();
+        var player = await SeedPlayerAsync(academy.Id, teamId: null);
+        using var client = AuthorizedClient(admin.Token);
+
+        var missing = await client.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new { consentGiven = true });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        var errors = await ReadErrorsAsync(missing);
+        Assert.Contains("guardianName", errors);
+        Assert.Contains("guardianPhone", errors);
+        Assert.Contains("consentDate", errors);
+
+        var future = await client.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new
+        {
+            guardianName = Placeholder("Guardian"),
+            guardianPhone = "not a phone",
+            consentGiven = true,
+            consentDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, future.StatusCode);
+        Assert.Contains("consentDate", await ReadErrorsAsync(future));
+
+        var given = await client.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new
+        {
+            guardianName = Placeholder("Guardian"),
+            guardianEmail = PlaceholderEmail(),
+            consentGiven = true,
+            consentDate = DateOnly.FromDateTime(DateTime.UtcNow),
+        });
+        Assert.Equal(HttpStatusCode.OK, given.StatusCode);
+
+        var withdrawn = await client.PutAsJsonAsync($"/api/players/{player.Id}/guardian", new
+        {
+            guardianName = Placeholder("Guardian"),
+            consentGiven = false,
+            consentDate = DateOnly.FromDateTime(DateTime.UtcNow),
+        });
+        Assert.Equal(HttpStatusCode.OK, withdrawn.StatusCode);
+        var stored = await LoadPlayerAsync(player.Id);
+        Assert.False(stored.ConsentGiven);
+        Assert.Null(stored.ConsentDate);
+    }
+
+    [Fact]
+    public async Task Guardian_Endpoints_Require_Authentication()
+    {
+        using var client = _factory.CreateClient();
+        var playerId = Guid.NewGuid();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/api/players/{playerId}/guardian")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsJsonAsync($"/api/players/{playerId}/guardian", new { consentGiven = false })).StatusCode);
+    }
+
     private static string Placeholder(string label) => $"{label}-{Guid.NewGuid():N}";
 
     private static string PlaceholderEmail() => $"user-{Guid.NewGuid():N}@example.com";
@@ -507,7 +797,7 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
         return team;
     }
 
-    private async Task<Player> SeedPlayerAsync(Guid academyId, Guid? teamId)
+    private async Task<Player> SeedPlayerAsync(Guid academyId, Guid? teamId, string? position = null)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -518,11 +808,29 @@ public class PlayerManagementTests : IClassFixture<WebApplicationFactory<Program
             LastName = Placeholder("Last"),
             Academy = await db.Academies.FirstAsync(a => a.Id == academyId),
             Team = teamId.HasValue ? await db.Teams.FirstAsync(t => t.Id == teamId.Value) : null,
+            Position = position,
             IsActive = true,
         };
         db.Players.Add(player);
         await db.SaveChangesAsync();
         return player;
+    }
+
+    private async Task<Match> SeedMatchAsync(Guid teamId, DateTime matchDate)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        var match = new Match
+        {
+            Team = await db.Teams.FirstAsync(t => t.Id == teamId),
+            Opponent = Placeholder("Opponent"),
+            Competition = Placeholder("Competition"),
+            MatchDate = matchDate,
+        };
+        db.Matches.Add(match);
+        await db.SaveChangesAsync();
+        return match;
     }
 
     private async Task<Player> LoadPlayerAsync(Guid playerId)

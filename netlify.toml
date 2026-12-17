@@ -1,0 +1,14 @@
+# Netlify build for the website (Nuxt). The API runs on Render (see render.yaml).
+# Full steps: docs/deployment.md.
+#
+# Set in Netlify > Site configuration > Environment variables (not here):
+#   NUXT_API_INTERNAL_BASE_URL = https://<your-render-service>.onrender.com
+# The site's own server functions call the API at that address; browsers never call it directly.
+
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"

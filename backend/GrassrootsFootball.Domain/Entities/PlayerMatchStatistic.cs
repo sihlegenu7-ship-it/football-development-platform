@@ -13,6 +13,9 @@ public class PlayerMatchStatistic
     public int Goals { get; set; }
     public int Assists { get; set; }
     public int Substitutions { get; set; }
+
+    // Goalkeepers only: the team conceded no goals while they were in goal.
+    public bool CleanSheet { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public Match Match

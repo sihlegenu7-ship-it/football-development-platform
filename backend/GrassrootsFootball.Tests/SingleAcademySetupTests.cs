@@ -13,9 +13,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GrassrootsFootball.Tests;
 
-// The platform manages a single academy. Each test runs the API against its own new SQLite file,
-// as a fresh non-development deployment would, so setting up and deactivating the academy cannot
-// affect other tests.
+// Setting up academies. The platform hosts several; each test runs the API against its own new
+// SQLite file, as a fresh non-development deployment would, so creating and deactivating academies
+// cannot affect other tests.
 public class SingleAcademySetupTests : IDisposable
 {
     private readonly string _databasePath = Path.Combine(AppContext.BaseDirectory, $"single-academy-{Guid.NewGuid():N}.db");
@@ -31,9 +31,9 @@ public class SingleAcademySetupTests : IDisposable
 
         var beforeSetup = await client.GetAsync("/api/academy");
         Assert.Equal(HttpStatusCode.NotFound, beforeSetup.StatusCode);
-        Assert.Contains("not been set up", await MessageAsync(beforeSetup));
+        Assert.Contains("No academy has been set up", await MessageAsync(beforeSetup));
         Assert.Equal(0, (await client.GetFromJsonAsync<JsonElement>("/api/overview")).GetProperty("academyCount").GetInt32());
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/teams", new { name = "U12", ageGroup = "U12" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/teams", new { name = "U12", ageGroup = "U13" })).StatusCode);
 
         var invalid = await client.PostAsJsonAsync("/api/academies", new { name = "", contactEmail = "not-an-email" });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
@@ -60,17 +60,17 @@ public class SingleAcademySetupTests : IDisposable
         var list = await client.GetFromJsonAsync<JsonElement>("/api/academies");
         Assert.Equal(academyId, Assert.Single(list.EnumerateArray()).GetProperty("id").GetGuid());
 
+        // More academies can join the platform; names stay unique.
         var second = await client.PostAsJsonAsync("/api/academies", new { name = "Another Academy" });
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
-        Assert.Contains("single academy", await MessageAsync(second));
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/academies", new { name = "Our Academy Renamed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/academies", new { name = "our academy renamed" })).StatusCode);
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/academies/{Guid.NewGuid()}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/api/academies/{Guid.NewGuid()}", new { name = "Unknown" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"/api/academies/{Guid.NewGuid()}/deactivate", null)).StatusCode);
 
         using var db = OpenDatabase();
-        Assert.Equal(1, await db.Academies.CountAsync());
+        Assert.Equal(2, await db.Academies.CountAsync());
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class SingleAcademySetupTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, coach.StatusCode);
         var coachId = (await coach.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
 
-        var team = await client.PostAsJsonAsync("/api/teams", new { name = "U14", ageGroup = "U14", coachId });
+        var team = await client.PostAsJsonAsync("/api/teams", new { name = "U14", ageGroup = "U15", coachId });
         Assert.Equal(HttpStatusCode.Created, team.StatusCode);
         var teamBody = await team.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(academyId, teamBody.GetProperty("academyId").GetGuid());
@@ -106,7 +106,7 @@ public class SingleAcademySetupTests : IDisposable
 
         var coachId = (await (await client.PostAsJsonAsync("/api/coaches", new { firstName = "Lebo", lastName = "Coach", email = $"coach-{Guid.NewGuid():N}@example.com" }))
             .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-        var teamId = (await (await client.PostAsJsonAsync("/api/teams", new { name = "U16", ageGroup = "U16", coachId }))
+        var teamId = (await (await client.PostAsJsonAsync("/api/teams", new { name = "U16", ageGroup = "U17", coachId }))
             .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         var playerId = (await (await client.PostAsJsonAsync("/api/players", new { firstName = "Kabelo", lastName = "Player", teamId }))
             .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
@@ -128,12 +128,12 @@ public class SingleAcademySetupTests : IDisposable
             Assert.True(player.IsActive);
         }
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/teams", new { name = "U18", ageGroup = "U18" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/teams", new { name = "U18", ageGroup = "U19" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/players", new { firstName = "New", lastName = "Player" })).StatusCode);
     }
 
     [Fact]
-    public async Task A_Database_With_Several_Academies_Needs_Academy_Id_To_Know_Which_Is_Ours()
+    public async Task Administrators_Work_In_The_Selected_Academy_And_Manage_Every_Academy()
     {
         Guid firstId;
         Guid secondId;
@@ -142,36 +142,66 @@ public class SingleAcademySetupTests : IDisposable
         {
             using var client = await AdministratorClientAsync(host);
 
-            // Legacy data: two academy records created before single-academy mode.
             using (var db = OpenDatabase())
             {
-                var first = new Academy { Name = "Legacy One", IsActive = true };
-                var second = new Academy { Name = "Legacy Two", IsActive = true };
+                var first = new Academy { Name = "Alpha Academy", IsActive = true };
+                var second = new Academy { Name = "Bravo Academy", IsActive = true };
                 db.Academies.AddRange(first, second);
                 await db.SaveChangesAsync();
                 (firstId, secondId) = (first.Id, second.Id);
             }
 
-            var ambiguous = await client.GetAsync("/api/academy");
-            Assert.Equal(HttpStatusCode.Conflict, ambiguous.StatusCode);
-            Assert.Contains("Academy__Id", await MessageAsync(ambiguous));
-            Assert.Empty((await client.GetFromJsonAsync<JsonElement>("/api/academies")).EnumerateArray());
-            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/teams", new { name = "U10", ageGroup = "U10" })).StatusCode);
-            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/academies", new { name = "Third" })).StatusCode);
+            // Nothing selected: the first academy by name. The list shows both.
+            Assert.Equal(firstId, (await client.GetFromJsonAsync<JsonElement>("/api/academy")).GetProperty("id").GetGuid());
+            Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement>("/api/academies")).GetArrayLength());
+
+            // Selecting the second academy: new teams join it.
+            client.DefaultRequestHeaders.Add(OurAcademy.HeaderName, secondId.ToString());
+            Assert.Equal(secondId, (await client.GetFromJsonAsync<JsonElement>("/api/academy")).GetProperty("id").GetGuid());
+            var team = await client.PostAsJsonAsync("/api/teams", new { name = "U10", ageGroup = "U11" });
+            Assert.Equal(HttpStatusCode.Created, team.StatusCode);
+            Assert.Equal(secondId, (await team.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("academyId").GetGuid());
+
+            // Administrators open and edit any academy, whichever is selected.
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/academies/{firstId}")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/academies/{firstId}", new { name = "Alpha Academy", location = "Evaton" })).StatusCode);
         }
 
         using (var configured = CreateHost(academyId: secondId.ToString()))
         {
             using var client = await AdministratorClientAsync(configured);
 
+            // Academy:Id sets the default for administrators who have not picked one.
             Assert.Equal(secondId, (await client.GetFromJsonAsync<JsonElement>("/api/academy")).GetProperty("id").GetGuid());
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/academies/{firstId}")).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync($"/api/academies/{firstId}", new { name = "Taken Over" })).StatusCode);
-
-            var team = await client.PostAsJsonAsync("/api/teams", new { name = "U10", ageGroup = "U10" });
-            Assert.Equal(HttpStatusCode.Created, team.StatusCode);
-            Assert.Equal(secondId, (await team.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("academyId").GetGuid());
         }
+    }
+
+    [Fact]
+    public async Task Academy_Branding_Is_Saved_And_Checked()
+    {
+        using var host = CreateHost();
+        using var client = await AdministratorClientAsync(host);
+
+        var invalid = await client.PostAsJsonAsync("/api/academies", new { name = "Branded", logoUrl = "//evil.example.com/x.png", brandColour = "blue" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var errors = (await invalid.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors");
+        Assert.True(errors.TryGetProperty("logoUrl", out _));
+        Assert.True(errors.TryGetProperty("brandColour", out _));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/academies", new { name = "Branded", logoUrl = "http://example.com/x.png" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/academies", new { name = "Branded", logoUrl = "javascript:alert(1)" })).StatusCode);
+
+        var create = await client.PostAsJsonAsync("/api/academies", new { name = "Branded", logoUrl = "/images/club/crest.png", brandColour = "#6CAADD" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var academy = await create.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("/images/club/crest.png", academy.GetProperty("logoUrl").GetString());
+        Assert.Equal("#6caadd", academy.GetProperty("brandColour").GetString());
+
+        // Clearing the branding.
+        var id = academy.GetProperty("id").GetGuid();
+        var cleared = await (await client.PutAsJsonAsync($"/api/academies/{id}", new { name = "Branded" })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("logoUrl").ValueKind);
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("brandColour").ValueKind);
     }
 
     [Fact]

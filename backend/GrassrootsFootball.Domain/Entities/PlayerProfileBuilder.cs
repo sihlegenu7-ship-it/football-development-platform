@@ -147,7 +147,7 @@ public static class PlayerProfileBuilder
             PreferredFoot = player.PreferredFoot,
             DateOfBirth = player.DateOfBirth,
             Age = CalculateAge(player.DateOfBirth),
-            Position = "Position not recorded",
+            Position = player.Position ?? "Position not recorded",
             JoinDate = player.CreatedAt,
             AttendancePercentage = attendanceSummary.AttendancePercentage,
             Status = status,

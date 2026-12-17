@@ -36,6 +36,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
             entity.Property(a => a.Location).HasMaxLength(200);
             entity.Property(a => a.ContactEmail).HasMaxLength(200);
             entity.Property(a => a.ContactPhone).HasMaxLength(50);
+            entity.Property(a => a.LogoUrl).HasMaxLength(300);
+            entity.Property(a => a.BrandColour).HasMaxLength(7);
 
             entity.HasMany(a => a.Teams)
                 .WithOne(t => t.Academy)
@@ -95,6 +97,11 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, Applicati
             entity.Property(p => p.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(p => p.LastName).IsRequired().HasMaxLength(100);
             entity.Property(p => p.PreferredFoot).HasMaxLength(20);
+            entity.Property(p => p.Position).HasMaxLength(PlayerManagementRules.PositionMaxLength);
+            entity.Property(p => p.GuardianName).HasMaxLength(PlayerManagementRules.NameMaxLength);
+            entity.Property(p => p.GuardianRelationship).HasMaxLength(PlayerManagementRules.RelationshipMaxLength);
+            entity.Property(p => p.GuardianPhone).HasMaxLength(PlayerManagementRules.PhoneMaxLength);
+            entity.Property(p => p.GuardianEmail).HasMaxLength(PlayerManagementRules.EmailMaxLength);
 
             entity.HasMany(p => p.MatchStatistics)
                 .WithOne(m => m.Player)

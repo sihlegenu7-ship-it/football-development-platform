@@ -71,6 +71,7 @@ public class Program
             .AddDefaultTokenProviders();
 
         builder.Services.AddSingleton(jwtSettings);
+        builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<OurAcademy>();
 
         builder.Services.AddAuthentication(options =>
@@ -202,8 +203,11 @@ public class Program
                 return Results.Forbid();
             }
 
+            // Administrators see every academy on the platform (for the academy switcher);
+            // a coach sees only their own.
+            var isAdministrator = httpContext.User.IsInRole("Administrator");
             var academies = await db.Academies
-                .Where(a => a.Id == scope.AcademyId)
+                .Where(a => isAdministrator || a.Id == scope.AcademyId)
                 .Include(a => a.Teams)
                 .Include(a => a.Coaches)
                 .Include(a => a.Players)
@@ -218,6 +222,8 @@ public class Program
                 location = a.Location,
                 contactEmail = a.ContactEmail,
                 contactPhone = a.ContactPhone,
+                logoUrl = a.LogoUrl,
+                brandColour = a.BrandColour,
                 isActive = a.IsActive,
                 createdAt = a.CreatedAt,
                 teamCount = a.Teams.Count,
@@ -253,7 +259,9 @@ public class Program
                 teamId = p.TeamId,
                 teamName = p.Team != null ? p.Team.Name : null,
                 isActive = p.IsActive,
-                createdAt = p.CreatedAt
+                createdAt = p.CreatedAt,
+                // Only whether consent is recorded; guardian contact details are never listed.
+                consentGiven = p.ConsentGiven
             }));
         }).RequireAuthorization();
 
@@ -343,6 +351,12 @@ public class Program
                 return Results.Forbid();
             }
 
+            // Only an administrator or the coach of the player's team may change their records.
+            if (!await CanManagePlayerRecordsAsync(httpContext, db, player))
+            {
+                return Results.Forbid();
+            }
+
             var assessment = new PlayerAssessment
             {
                 Player = player,
@@ -395,6 +409,12 @@ public class Program
 
             var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
             if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            // Only an administrator or the coach of the player's team may change their records.
+            if (!await CanManagePlayerRecordsAsync(httpContext, db, player))
             {
                 return Results.Forbid();
             }
@@ -482,6 +502,12 @@ public class Program
                 return Results.Forbid();
             }
 
+            // Only an administrator or the coach of the player's team may change their records.
+            if (!await CanManagePlayerRecordsAsync(httpContext, db, player))
+            {
+                return Results.Forbid();
+            }
+
             var goal = new DevelopmentGoal
             {
                 Player = player,
@@ -558,6 +584,12 @@ public class Program
 
             var coach = await GetCurrentCoachForPlayerAsync(httpContext, db, player);
             if (coach is null)
+            {
+                return Results.Forbid();
+            }
+
+            // Only an administrator or the coach of the player's team may change their records.
+            if (!await CanManagePlayerRecordsAsync(httpContext, db, player))
             {
                 return Results.Forbid();
             }
@@ -659,6 +691,15 @@ public class Program
                 .ThenBy(c => c.FirstName)
                 .ToListAsync();
 
+            // A coach's login is a separate account matched by email, so the admin screen can show
+            // who still needs one.
+            var coachEmails = coaches.Select(c => c.Email.Trim().ToUpperInvariant()).ToList();
+            var loginEmails = (await db.Users
+                    .Where(u => u.NormalizedEmail != null && coachEmails.Contains(u.NormalizedEmail))
+                    .Select(u => u.NormalizedEmail!)
+                    .ToListAsync())
+                .ToHashSet();
+
             return Results.Ok(coaches.Select(c => new
             {
                 id = c.Id,
@@ -670,6 +711,7 @@ public class Program
                 academyName = c.Academy.Name,
                 teamIds = c.Teams.Select(t => t.Id).ToList(),
                 teamNames = c.Teams.Select(t => t.Name).ToList(),
+                hasLogin = loginEmails.Contains(c.Email.Trim().ToUpperInvariant()),
             }));
         }).RequireAuthorization("RequireAdministratorRole");
 
@@ -1024,6 +1066,15 @@ public class Program
                 .OrderBy(t => t.Name)
                 .ToListAsync();
 
+            // Lets the website show change buttons only where they will work: administrators manage
+            // every team, a coach only the teams they coach. The API still checks every change.
+            var isAdministrator = httpContext.User.IsInRole("Administrator");
+            Guid? currentCoachId = null;
+            if (!isAdministrator && httpContext.User.FindFirstValue(ClaimTypes.Email) is { Length: > 0 } email)
+            {
+                currentCoachId = (await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email))?.Id;
+            }
+
             return Results.Ok(teams.Select(t => new
             {
                 id = t.Id,
@@ -1036,6 +1087,7 @@ public class Program
                 isActive = t.IsActive,
                 createdAt = t.CreatedAt,
                 playerCount = t.Players.Count,
+                canManage = isAdministrator || (currentCoachId.HasValue && t.CoachId == currentCoachId),
             }));
         }).RequireAuthorization();
 
@@ -1143,6 +1195,11 @@ public class Program
                 return Results.Forbid();
             }
 
+            if (!await CanManageTeamAsync(httpContext, db, team))
+            {
+                return Results.Forbid();
+            }
+
             var match = new Match
             {
                 Team = team,
@@ -1214,6 +1271,12 @@ public class Program
                 return Results.Forbid();
             }
 
+            // A coach can only edit their own team's matches, and only move them to a team they coach.
+            if (!await CanManageTeamAsync(httpContext, db, match.Team) || !await CanManageTeamAsync(httpContext, db, team))
+            {
+                return Results.Forbid();
+            }
+
             match.Team = team;
             match.Opponent = request.Opponent.Trim();
             match.IsHome = request.IsHome;
@@ -1260,6 +1323,11 @@ public class Program
             }
 
             if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
+            }
+
+            if (!await CanManageTeamAsync(httpContext, db, match.Team))
             {
                 return Results.Forbid();
             }
@@ -1313,6 +1381,12 @@ public class Program
             }
 
             if (!scope.CanAccess(match.Team.AcademyId))
+            {
+                return Results.Forbid();
+            }
+
+            // Saving stats is a change: only an administrator or the coach of the match's team.
+            if (!await CanManageTeamAsync(httpContext, db, match.Team))
             {
                 return Results.Forbid();
             }
@@ -1441,6 +1515,7 @@ public class Program
             var totalAssists = statistics.Sum(s => s.Assists);
             var totalSubstitutions = statistics.Sum(s => s.Substitutions);
             var totalStarts = statistics.Count(s => s.Starts);
+            var totalCleanSheets = statistics.Count(s => s.CleanSheet);
 
             return Results.Ok(new
             {
@@ -1453,6 +1528,7 @@ public class Program
                 totalAssists,
                 totalSubstitutions,
                 totalStarts,
+                totalCleanSheets,
                 derivedFromStoredRecords = true,
             });
         }).RequireAuthorization();
@@ -1644,6 +1720,29 @@ public class Program
         return null;
     }
 
+    // Fixed column definitions (no user input) for the guardian and consent fields on Players.
+    private static readonly (string Column, string Type)[] PlayerGuardianColumnsSqlite =
+    {
+        ("GuardianName", "TEXT NULL"),
+        ("GuardianRelationship", "TEXT NULL"),
+        ("GuardianPhone", "TEXT NULL"),
+        ("GuardianEmail", "TEXT NULL"),
+        ("ConsentGiven", "INTEGER NOT NULL DEFAULT 0"),
+        ("ConsentDate", "TEXT NULL"),
+        ("Position", "TEXT NULL"),
+    };
+
+    private static readonly (string Column, string Type)[] PlayerGuardianColumnsSqlServer =
+    {
+        ("GuardianName", "nvarchar(100) NULL"),
+        ("GuardianRelationship", "nvarchar(50) NULL"),
+        ("GuardianPhone", "nvarchar(30) NULL"),
+        ("GuardianEmail", "nvarchar(200) NULL"),
+        ("ConsentGiven", "bit NOT NULL DEFAULT 0"),
+        ("ConsentDate", "date NULL"),
+        ("Position", "nvarchar(30) NULL"),
+    };
+
     // Databases are built with EnsureCreated, which never changes an existing schema. Columns added
     // to the model later are added here so existing databases keep working. Each step is idempotent.
     private static async Task UpgradeSchemaAsync(ApplicationDbContext db)
@@ -1658,10 +1757,58 @@ public class Program
             {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Matches\" ADD COLUMN \"IsHome\" INTEGER NULL");
             }
+
+            // Clean sheets on match stats (goalkeepers only).
+            var hasCleanSheet = await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM pragma_table_info('PlayerMatchStatistics') WHERE name = 'CleanSheet'")
+                .SingleAsync() > 0;
+
+            if (!hasCleanSheet)
+            {
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"PlayerMatchStatistics\" ADD COLUMN \"CleanSheet\" INTEGER NOT NULL DEFAULT 0");
+            }
+
+            // Parent or guardian details, consent and position on players.
+            foreach (var (column, type) in PlayerGuardianColumnsSqlite)
+            {
+                // Column names and types come from the fixed list above, never from input.
+                var exists = await db.Database
+                    .SqlQuery<int>($"SELECT COUNT(*) AS \"Value\" FROM pragma_table_info('Players') WHERE name = {column}")
+                    .SingleAsync() > 0;
+
+                if (!exists)
+                {
+                    var addColumn = "ALTER TABLE \"Players\" ADD COLUMN \"" + column + "\" " + type;
+                    await db.Database.ExecuteSqlRawAsync(addColumn);
+                }
+            }
+
+            // Academy branding (logo and colour), added with multi-academy support.
+            foreach (var column in new[] { "LogoUrl", "BrandColour" })
+            {
+                var exists = await db.Database
+                    .SqlQuery<int>($"SELECT COUNT(*) AS \"Value\" FROM pragma_table_info('Academies') WHERE name = {column}")
+                    .SingleAsync() > 0;
+
+                if (!exists)
+                {
+                    await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Academies\" ADD COLUMN \"" + column + "\" TEXT NULL");
+                }
+            }
         }
         else if (db.Database.IsSqlServer())
         {
             await db.Database.ExecuteSqlRawAsync("IF COL_LENGTH('Matches', 'IsHome') IS NULL ALTER TABLE [Matches] ADD [IsHome] bit NULL");
+            await db.Database.ExecuteSqlRawAsync("IF COL_LENGTH('PlayerMatchStatistics', 'CleanSheet') IS NULL ALTER TABLE [PlayerMatchStatistics] ADD [CleanSheet] bit NOT NULL DEFAULT 0");
+
+            foreach (var (column, type) in PlayerGuardianColumnsSqlServer)
+            {
+                var addColumn = "IF COL_LENGTH('Players', '" + column + "') IS NULL ALTER TABLE [Players] ADD [" + column + "] " + type;
+                await db.Database.ExecuteSqlRawAsync(addColumn);
+            }
+
+            await db.Database.ExecuteSqlRawAsync("IF COL_LENGTH('Academies', 'LogoUrl') IS NULL ALTER TABLE [Academies] ADD [LogoUrl] nvarchar(300) NULL");
+            await db.Database.ExecuteSqlRawAsync("IF COL_LENGTH('Academies', 'BrandColour') IS NULL ALTER TABLE [Academies] ADD [BrandColour] nvarchar(7) NULL");
         }
     }
 
@@ -1717,6 +1864,44 @@ public class Program
         }
 
         return coach.AcademyId == player.AcademyId;
+    }
+
+    // Changes to a team's records: administrators may change any team in this academy; a coach only
+    // the teams they coach. Fails closed when the user's coach record cannot be found.
+    private static async Task<bool> CanManageTeamAsync(HttpContext httpContext, ApplicationDbContext db, Team team)
+    {
+        var ourAcademyId = await httpContext.RequestServices.GetRequiredService<OurAcademy>().GetIdAsync();
+        if (ourAcademyId is null || team.AcademyId != ourAcademyId)
+        {
+            return false;
+        }
+
+        if (httpContext.User.IsInRole("Administrator"))
+        {
+            return true;
+        }
+
+        var email = httpContext.User.FindFirstValue(ClaimTypes.Email);
+        if (!httpContext.User.IsInRole("Coach") || string.IsNullOrWhiteSpace(email))
+        {
+            return false;
+        }
+
+        var coach = await CoachLookup.FindForLoginAsync(db.Coaches.AsNoTracking(), email);
+        return coach is not null && team.CoachId == coach.Id;
+    }
+
+    // A player's assessments and development goals follow their team: administrators may change any
+    // player's; a coach only those of players in a team they coach. Players with no team: administrators only.
+    private static async Task<bool> CanManagePlayerRecordsAsync(HttpContext httpContext, ApplicationDbContext db, Player player)
+    {
+        if (player.TeamId is null)
+        {
+            return httpContext.User.IsInRole("Administrator") && await CanAccessPlayerAsync(httpContext, db, player.Id);
+        }
+
+        var team = await db.Teams.AsNoTracking().FirstOrDefaultAsync(t => t.Id == player.TeamId);
+        return team is not null && await CanManageTeamAsync(httpContext, db, team);
     }
 
     private static async Task<Coach?> GetCurrentCoachForPlayerAsync(HttpContext httpContext, ApplicationDbContext db, Player player)
@@ -1887,9 +2072,9 @@ public class Program
 
         var academy = new Academy
         {
-            Name = "Cape Town Youth Academy",
+            Name = "Celta Academy Evaton",
             Description = "Regional grassroots football academy focused on player development and coaching progression.",
-            Location = "Cape Town, South Africa",
+            Location = "Evaton, Gauteng, South Africa",
             ContactEmail = "academy@grassroots.local",
             ContactPhone = "+27 21 555 0101",
             IsActive = true,
@@ -1898,8 +2083,8 @@ public class Program
 
         var coach = new Coach
         {
-            FirstName = "Aiden",
-            LastName = "Mokoena",
+            FirstName = "Themba",
+            LastName = "Dlamini",
             Email = "coach@grassroots.local",
             Phone = "+27 83 555 0404",
             Academy = academy,

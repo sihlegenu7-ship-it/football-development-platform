@@ -16,6 +16,7 @@ const { data: players, pending: playersPending, error: playersError } = await us
 const isSaving = ref(false);
 const saveError = ref<string | null>(null);
 const isDeleting = ref<string | null>(null);
+const listError = ref<string | null>(null);
 const showForm = ref(false);
 
 const form = reactive({
@@ -31,11 +32,19 @@ const form = reactive({
   notes: '',
 });
 
-const teamOptions = computed<TeamSummary[]>(() => teams.value ?? []);
+// The header's section picker narrows matches, stats and the team list to one age group.
+const { section, teamIdsIn, inSection } = useSection();
+const sectionTeamIds = computed(() => teamIdsIn(teams.value));
+
+// Coaches can only add and change matches for the teams they coach; the API enforces this too.
+const manageableTeamIds = computed(() => new Set((teams.value ?? []).filter((team) => team.canManage).map((team) => team.id)));
+const canManageMatch = (match: MatchSummary) => manageableTeamIds.value.has(match.teamId);
+const teamOptions = computed<TeamSummary[]>(() =>
+  (teams.value ?? []).filter((team) => team.canManage && inSection(sectionTeamIds.value, team.id)));
 const playerOptions = computed<PlayerSummary[]>(() => players.value ?? []);
 const teamNameLookup = computed<Record<string, string>>(() => Object.fromEntries((teams.value ?? []).map((team) => [team.id, team.name])));
 
-const matchesList = computed(() => matches.value ?? []);
+const matchesList = computed(() => (matches.value ?? []).filter((match) => inSection(sectionTeamIds.value, match.teamId)));
 const summaryCards = computed(() => {
   const safeMatches = matchesList.value;
 
@@ -135,10 +144,13 @@ const removeMatch = async (matchId: string) => {
   }
 
   isDeleting.value = matchId;
+  listError.value = null;
 
   try {
     await deleteMatch(matchId);
     await refresh();
+  } catch (failure) {
+    listError.value = describeApiError(failure, 'Unable to delete the match.');
   } finally {
     isDeleting.value = null;
   }
@@ -169,9 +181,10 @@ const removeMatch = async (matchId: string) => {
     <section class="panel create-panel">
       <div class="panel-header">
         <h2>Match records</h2>
-        <button type="button" class="link-button" @click="startCreate()">
+        <button v-if="manageableTeamIds.size" type="button" class="link-button" @click="startCreate()">
           {{ showForm ? 'Close' : 'Add match' }}
         </button>
+        <small v-else class="muted-note">Only administrators and a team's coach can add matches.</small>
       </div>
 
       <form v-if="showForm" class="match-form" @submit.prevent="submitMatch">
@@ -289,7 +302,7 @@ const removeMatch = async (matchId: string) => {
           </li>
         </ul>
 
-        <div v-else class="empty-state">No match results have been logged yet.</div>
+        <div v-else class="empty-state">{{ section ? `No match results for ${section} yet.` : 'No match results have been logged yet.' }}</div>
       </article>
     </section>
 
@@ -297,6 +310,8 @@ const removeMatch = async (matchId: string) => {
       <div class="panel-header">
         <h2>Match history</h2>
       </div>
+
+      <div v-if="listError" class="error-box" role="alert">{{ listError }}</div>
 
       <div v-if="matchesList.length" class="table-wrap">
         <table>
@@ -322,17 +337,20 @@ const removeMatch = async (matchId: string) => {
               <td>{{ match.venue || '—' }}</td>
               <td>{{ match.result || 'Pending' }}</td>
               <td class="action-cell">
-                <button type="button" class="mini-button" @click="startEdit(match)">Edit</button>
-                <button type="button" class="mini-button danger" :disabled="isDeleting === match.id" @click="removeMatch(match.id)">
-                  {{ isDeleting === match.id ? 'Deleting...' : 'Delete' }}
-                </button>
+                <template v-if="canManageMatch(match)">
+                  <button type="button" class="mini-button" @click="startEdit(match)">Edit</button>
+                  <button type="button" class="mini-button danger" :disabled="isDeleting === match.id" @click="removeMatch(match.id)">
+                    {{ isDeleting === match.id ? 'Deleting...' : 'Delete' }}
+                  </button>
+                </template>
+                <span v-else class="muted-note">View only</span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <div v-else class="empty-state">No match records exist yet.</div>
+      <div v-else class="empty-state">{{ section ? `No matches for ${section} yet.` : 'No match records exist yet.' }}</div>
     </section>
   </template>
 </template>
@@ -348,7 +366,7 @@ const removeMatch = async (matchId: string) => {
 
 .eyebrow {
   margin: 0 0 0.65rem;
-  color: #86efac;
+  color: var(--brand-light);
   font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -383,13 +401,13 @@ h1 {
 
 .link-button {
   background: transparent;
-  color: #86efac;
+  color: var(--brand-light);
 }
 
 .primary-button {
   padding: 0.8rem 1.2rem;
-  background: linear-gradient(135deg, #22c55e, #16a34a);
-  color: #052e16;
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
+  color: var(--brand-ink);
 }
 
 .mini-button {
@@ -508,6 +526,11 @@ textarea::placeholder {
   font-size: 0.8rem;
 }
 
+.muted-note {
+  color: #94a3b8;
+  font-size: 0.85rem;
+}
+
 .error-box {
   padding: 0.7rem 0.9rem;
   border-radius: 0.7rem;
@@ -541,8 +564,8 @@ textarea::placeholder {
 .player-list-box li {
   border-radius: 999px;
   padding: 0.35rem 0.7rem;
-  background: rgba(34, 197, 94, 0.1);
-  color: #bbf7d0;
+  background: rgba(var(--brand-rgb), 0.1);
+  color: var(--brand-pale);
 }
 
 .fixture-list,
@@ -588,8 +611,8 @@ textarea::placeholder {
 .chip {
   padding: 0.35rem 0.6rem;
   border-radius: 999px;
-  background: rgba(134, 239, 172, 0.15);
-  color: #86efac;
+  background: rgba(var(--brand-light-rgb), 0.15);
+  color: var(--brand-light);
   font-size: 0.75rem;
 }
 

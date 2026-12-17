@@ -9,11 +9,23 @@ public class Player
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
     public string? PreferredFoot { get; set; }
+
+    // Goalkeeper, Defender, Midfielder or Forward. Only goalkeepers can be credited with clean sheets.
+    public string? Position { get; set; }
     public DateOnly? DateOfBirth { get; set; }
     public Guid AcademyId { get; private set; }
     public Guid? TeamId { get; private set; }
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    // Parent or guardian contact and their permission (POPIA consent) to keep a child's details.
+    // Only administrators and the player's own coach can read or change these.
+    public string? GuardianName { get; set; }
+    public string? GuardianRelationship { get; set; }
+    public string? GuardianPhone { get; set; }
+    public string? GuardianEmail { get; set; }
+    public bool ConsentGiven { get; set; }
+    public DateOnly? ConsentDate { get; set; }
 
     public Academy Academy
     {
@@ -51,6 +63,17 @@ public class Player
     public void Deactivate()
     {
         IsActive = false;
+    }
+
+    // Undoes a deactivation; all history is still linked. The player returns to their old team only
+    // if that team is still active, otherwise they come back with no team.
+    public void Reactivate()
+    {
+        IsActive = true;
+        if (Team is { IsActive: false })
+        {
+            Team = null;
+        }
     }
 
     public ICollection<PlayerMatchStatistic> MatchStatistics { get; set; } = new List<PlayerMatchStatistic>();

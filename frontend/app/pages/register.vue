@@ -49,7 +49,7 @@ if (isAuthenticated.value) {
 
 .eyebrow {
   margin: 0 0 0.5rem;
-  color: #86efac;
+  color: var(--brand-light);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -75,7 +75,7 @@ h1 {
 }
 
 .switch-link a {
-  color: #86efac;
+  color: var(--brand-light);
   text-decoration: none;
 }
 </style>

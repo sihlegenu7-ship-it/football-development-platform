@@ -51,7 +51,39 @@ public class AcademyTeamManagementRulesTests
         Assert.True(tooLong.ContainsKey("name"));
         Assert.True(tooLong.ContainsKey("ageGroup"));
 
-        Assert.Empty(AcademyManagementRules.ValidateTeamDetails(Placeholder("Team"), Placeholder("Age")));
+        Assert.Empty(AcademyManagementRules.ValidateTeamDetails(Placeholder("Team"), "U15"));
+    }
+
+    [Theory]
+    [InlineData("U9", "U9")]
+    [InlineData("Under 9", "U9")]
+    [InlineData("U11", "U11")]
+    [InlineData("u13", "U13")]
+    [InlineData("Under 15", "U15")]
+    [InlineData("under-17", "U17")]
+    [InlineData(" U-19 ", "U19")]
+    [InlineData("First team", "First team")]
+    [InlineData("FIRST TEAM", "First team")]
+    [InlineData("Firsts", "First team")]
+    public void NormalizeAgeGroup_Maps_Accepted_Spellings_To_The_Section(string input, string expected)
+    {
+        Assert.Equal(expected, AcademyManagementRules.NormalizeAgeGroup(input));
+        Assert.Empty(AcademyManagementRules.ValidateTeamDetails(Placeholder("Team"), input));
+    }
+
+    [Theory]
+    [InlineData("U8")]
+    [InlineData("U10")]
+    [InlineData("U12")]
+    [InlineData("U21")]
+    [InlineData("Seniors")]
+    [InlineData("U")]
+    public void ValidateTeamDetails_Rejects_Age_Groups_Outside_The_Sections(string input)
+    {
+        Assert.Null(AcademyManagementRules.NormalizeAgeGroup(input));
+        var errors = AcademyManagementRules.ValidateTeamDetails(Placeholder("Team"), input);
+        Assert.True(errors.ContainsKey("ageGroup"));
+        Assert.Contains("U9, U11, U13, U15, U17, U19, First team", errors["ageGroup"][0]);
     }
 
     [Fact]

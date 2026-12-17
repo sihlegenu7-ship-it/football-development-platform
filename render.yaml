@@ -1,0 +1,53 @@
+# Render Blueprint for the whole application: the API and the website, as two services.
+# In Render: New > Blueprint, pick this repository. Full steps: docs/deployment.md.
+# (netlify.toml is kept as an alternative home for the website; you need only one of the two.)
+services:
+  - type: web
+    name: grassroots-football-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # A disk needs a paid instance; the free plan would lose the database on every restart.
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeploy: false
+    disk:
+      name: grassroots-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: JwtSettings__SecretKey
+        generateValue: true
+      # Needed only for the very first start (no administrator yet). Enter them in the
+      # dashboard when asked, then delete both after you have signed in once.
+      - key: InitialAdministrator__Email
+        sync: false
+      - key: InitialAdministrator__Password
+        sync: false
+
+  # The website (Nuxt). Browsers only talk to this service; its own server calls the API.
+  - type: web
+    name: grassroots-football-web
+    runtime: node
+    rootDir: frontend
+    # Free instances sleep after about 15 idle minutes and take up to a minute to wake.
+    # Change to starter for an always-on site.
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: node .output/server/index.mjs
+    healthCheckPath: /login
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # The API's address, e.g. https://grassroots-football-api.onrender.com (shown at the top
+      # of the API service's page once it exists). Enter it when Render asks.
+      - key: NUXT_API_INTERNAL_BASE_URL
+        sync: false
