@@ -125,11 +125,12 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task Administrator_Reads_All_Of_Our_Academy_But_Nothing_Outside_It()
+    public async Task Administrator_Reads_The_Selected_Academy_But_Nothing_Outside_It()
     {
         var a = await SeedAcademyAsync();
         var b = await SeedAcademyAsync(foreign: true);
         using var admin = await LoginAsync(UniqueEmail(), "Administrator");
+        admin.DefaultRequestHeaders.Add(OurAcademy.HeaderName, a.AcademyId.ToString());
 
         var players = await GetArrayAsync(admin, "/api/players");
         Assert.Contains(players, p => p.GetProperty("id").GetGuid() == a.PlayerId);
@@ -139,8 +140,10 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
         Assert.Contains(matches, m => m.GetProperty("id").GetGuid() == a.MatchId);
         Assert.DoesNotContain(matches, m => m.GetProperty("id").GetGuid() == b.MatchId);
 
+        // The academy list is the switcher: administrators see every academy.
         var academies = await GetArrayAsync(admin, "/api/academies");
-        Assert.Equal(a.AcademyId, Assert.Single(academies).GetProperty("id").GetGuid());
+        Assert.Contains(academies, x => x.GetProperty("id").GetGuid() == a.AcademyId);
+        Assert.Contains(academies, x => x.GetProperty("id").GetGuid() == b.AcademyId);
 
         foreach (var url in DetailUrls(a))
         {
@@ -159,17 +162,65 @@ public class AcademyAuthorizationTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task Coach_Whose_Record_Belongs_To_A_Foreign_Academy_Gets_No_Data()
+    public async Task Administrator_Switching_Academy_Sees_The_Other_Academy_Instead()
     {
         var a = await SeedAcademyAsync();
         var b = await SeedAcademyAsync(foreign: true);
-        using var foreignCoach = await LoginAsync(b.CoachEmail, "Coach");
+        using var admin = await LoginAsync(UniqueEmail(), "Administrator");
+        admin.DefaultRequestHeaders.Add(OurAcademy.HeaderName, b.AcademyId.ToString());
 
-        foreach (var url in ListUrls.Concat(DetailUrls(a)).Concat(DetailUrls(b)))
+        var players = await GetArrayAsync(admin, "/api/players");
+        Assert.Contains(players, p => p.GetProperty("id").GetGuid() == b.PlayerId);
+        Assert.DoesNotContain(players, p => p.GetProperty("id").GetGuid() == a.PlayerId);
+
+        foreach (var url in DetailUrls(b))
         {
-            var response = await foreignCoach.GetAsync(url);
+            var response = await admin.GetAsync(url);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{url} returned {(int)response.StatusCode}");
+        }
+
+        foreach (var url in DetailUrls(a))
+        {
+            var response = await admin.GetAsync(url);
             Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{url} returned {(int)response.StatusCode}");
         }
+    }
+
+    [Fact]
+    public async Task Administrator_Selecting_An_Unknown_Academy_Gets_No_Data()
+    {
+        await SeedAcademyAsync();
+        using var admin = await LoginAsync(UniqueEmail(), "Administrator");
+        admin.DefaultRequestHeaders.Add(OurAcademy.HeaderName, Guid.NewGuid().ToString());
+
+        var response = await admin.GetAsync("/api/academy");
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Coach_Of_Another_Academy_Sees_Only_That_Academy()
+    {
+        var a = await SeedAcademyAsync();
+        var b = await SeedAcademyAsync(foreign: true);
+        using var otherCoach = await LoginAsync(b.CoachEmail, "Coach");
+
+        // A coach cannot pick another academy: the header is ignored for coaches.
+        otherCoach.DefaultRequestHeaders.Add(OurAcademy.HeaderName, a.AcademyId.ToString());
+
+        foreach (var url in ListUrls.Concat(DetailUrls(b)))
+        {
+            var response = await otherCoach.GetAsync(url);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{url} returned {(int)response.StatusCode}");
+        }
+
+        foreach (var url in DetailUrls(a))
+        {
+            var response = await otherCoach.GetAsync(url);
+            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{url} returned {(int)response.StatusCode}");
+        }
+
+        var players = await GetArrayAsync(otherCoach, "/api/players");
+        Assert.DoesNotContain(players, p => p.GetProperty("id").GetGuid() == a.PlayerId);
     }
 
     [Fact]

@@ -34,6 +34,34 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
     }
 
     [Fact]
+    public async Task Only_The_Teams_Own_Coach_Can_Record_Statistics_In_The_Same_Academy()
+    {
+        var academy = await SeedAcademyAsync();
+        var ownCoach = await RegisterCoachAsync(academy.Id);
+        var otherCoach = await RegisterCoachAsync(academy.Id);
+        var team = await SeedTeamAsync(academy.Id, $"Team-{Guid.NewGuid():N}", ownCoach.CoachId);
+        var player = await SeedPlayerAsync(academy.Id, team.Id, "First", "Last");
+        var match = await SeedMatchAsync(team.Id, "Opponent");
+        var body = new { playerId = player.Id, starts = true, minutesPlayed = 60, goals = 2, assists = 1, substitutions = 0 };
+
+        using var otherClient = AuthorizedClient(otherCoach.Token);
+        var refused = await otherClient.PostAsJsonAsync($"/api/matches/{match.Id}/player-statistics", body);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.False(await db.PlayerMatchStatistics.AnyAsync(s => s.MatchId == match.Id));
+        }
+
+        // Other coaches can still read them; the team's own coach can record them.
+        Assert.Equal(HttpStatusCode.OK, (await otherClient.GetAsync($"/api/matches/{match.Id}/player-statistics")).StatusCode);
+
+        using var ownClient = AuthorizedClient(ownCoach.Token);
+        Assert.Equal(HttpStatusCode.OK, (await ownClient.PostAsJsonAsync($"/api/matches/{match.Id}/player-statistics", body)).StatusCode);
+    }
+
+    [Fact]
     public async Task Administrator_Can_Record_And_Retrieve_Player_Match_Statistics()
     {
         var admin = await RegisterAndLoginAsync("Administrator");
@@ -266,7 +294,41 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
         return await TestDatabase.OurAcademyAsync(db);
     }
 
-    private async Task<Team> SeedTeamAsync(Guid academyId, string name)
+    private async Task<(string Token, Guid CoachId)> RegisterCoachAsync(Guid academyId)
+    {
+        var email = $"coach-{Guid.NewGuid():N}@example.com";
+        const string password = "Password123!";
+        await TestAccounts.CreateUserAsync(_factory, email, password, "Coach");
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var coach = new Coach
+            {
+                FirstName = "Coach",
+                LastName = Guid.NewGuid().ToString("N"),
+                Email = email,
+                Academy = await db.Academies.FirstAsync(a => a.Id == academyId),
+            };
+            db.Coaches.Add(coach);
+            await db.SaveChangesAsync();
+
+            using var client = _factory.CreateClient();
+            var login = await client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = password });
+            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            var content = await login.Content.ReadFromJsonAsync<LoginResponse>();
+            return (content!.Token, coach.Id);
+        }
+    }
+
+    private HttpClient AuthorizedClient(string token)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private async Task<Team> SeedTeamAsync(Guid academyId, string name, Guid? coachId = null)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -276,7 +338,8 @@ public class PlayerMatchStatisticsTests : IClassFixture<WebApplicationFactory<Pr
         {
             Name = name,
             AgeGroup = "U15",
-            Academy = academy
+            Academy = academy,
+            Coach = coachId.HasValue ? await db.Coaches.FirstAsync(c => c.Id == coachId.Value) : null,
         };
 
         db.Teams.Add(team);

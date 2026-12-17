@@ -5,7 +5,7 @@ import { fetchPlayerProfile } from '~/services/apiService';
 const route = useRoute();
 const playerId = computed(() => String(route.params.id ?? ''));
 
-const { data: profileData, pending, error } = await useAsyncData<PlayerProfileResponse>(
+const { data: profileData, pending, error, refresh: refreshProfile } = await useAsyncData<PlayerProfileResponse>(
   `player-profile-${playerId.value}`,
   () => fetchPlayerProfile(playerId.value),
   {
@@ -13,6 +13,8 @@ const { data: profileData, pending, error } = await useAsyncData<PlayerProfileRe
   },
 );
 
+// The loading message shows only on the first load (pending && !player), so refreshing after
+// match stats are saved keeps the page, and the stats card's message, in place.
 const player = computed(() => profileData.value ?? null);
 const statusClass = (status: string) => status.toLowerCase().replace(/\s+/g, '-');
 const formatDate = (value?: string | null) => {
@@ -30,7 +32,7 @@ const formatDate = (value?: string | null) => {
 </script>
 
 <template>
-  <section v-if="pending" class="panel empty-state">
+  <section v-if="pending && !player" class="panel empty-state">
     <p>Loading player profile…</p>
   </section>
 
@@ -95,6 +97,8 @@ const formatDate = (value?: string | null) => {
         </div>
       </article>
     </section>
+
+    <MatchStatsCard :player-id="playerId" @changed="refreshProfile()" />
 
     <section class="content-grid">
       <article class="panel">
@@ -176,7 +180,7 @@ const formatDate = (value?: string | null) => {
 
 .eyebrow {
   margin: 0 0 0.65rem;
-  color: #86efac;
+  color: var(--brand-light);
   font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -212,8 +216,8 @@ h1 {
 }
 
 .primary-action {
-  background: linear-gradient(135deg, #22c55e, #16a34a);
-  color: #052e16;
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
+  color: var(--brand-ink);
 }
 
 .overview-grid,
@@ -266,8 +270,8 @@ h1 {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #22c55e, #16a34a);
-  color: #052e16;
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
+  color: var(--brand-ink);
   font-weight: 800;
 }
 
@@ -339,7 +343,7 @@ h1 {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #22c55e, #38bdf8);
+  background: linear-gradient(90deg, var(--brand-strong), var(--brand));
 }
 
 .history-list,
@@ -373,8 +377,8 @@ h1 {
 }
 
 .status-pill.on-track {
-  background: rgba(34, 197, 94, 0.14);
-  color: #86efac;
+  background: rgba(var(--ok-rgb), 0.14);
+  color: var(--ok-light);
 }
 
 .status-pill.improving {

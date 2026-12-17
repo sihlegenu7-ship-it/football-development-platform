@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GrassrootsFootball.API;
 
-public static class PlayerManagementEndpoints
+public static partial class PlayerManagementEndpoints
 {
     public static IEndpointRouteBuilder MapPlayerManagementEndpoints(this IEndpointRouteBuilder app)
     {
@@ -17,6 +17,12 @@ public static class PlayerManagementEndpoints
         players.MapPut("/{playerId:guid}", UpdatePlayerAsync).WithName("UpdatePlayer");
         players.MapPost("/{playerId:guid}/team", AssignTeamAsync).WithName("AssignPlayerTeam");
         players.MapPost("/{playerId:guid}/deactivate", DeactivatePlayerAsync).WithName("DeactivatePlayer");
+        players.MapPost("/{playerId:guid}/reactivate", ReactivatePlayerAsync).WithName("ReactivatePlayer");
+        players.MapGet("/{playerId:guid}/guardian", GetGuardianAsync).WithName("GetPlayerGuardian");
+        players.MapPut("/{playerId:guid}/guardian", SaveGuardianAsync).WithName("SavePlayerGuardian");
+        players.MapGet("/{playerId:guid}/match-stats", GetMatchStatsAsync).WithName("GetPlayerMatchStats");
+        players.MapPut("/{playerId:guid}/match-stats/{matchId:guid}", SaveMatchStatsAsync).WithName("SavePlayerMatchStats");
+        players.MapDelete("/{playerId:guid}/match-stats/{matchId:guid}", DeleteMatchStatsAsync).WithName("DeletePlayerMatchStats");
 
         return app;
     }
@@ -40,7 +46,9 @@ public static class PlayerManagementEndpoints
 
     private static async Task<IResult> CreatePlayerAsync(CreatePlayerRequest request, ApplicationDbContext db, HttpContext httpContext)
     {
-        var errors = PlayerManagementRules.ValidateDetails(request.FirstName, request.LastName, request.PreferredFoot, request.DateOfBirth, Today());
+        var errors = WithPositionError(
+            PlayerManagementRules.ValidateDetails(request.FirstName, request.LastName, request.PreferredFoot, request.DateOfBirth, Today()),
+            request.Position);
         if (errors.Count > 0)
         {
             return ValidationFailed(errors);
@@ -90,6 +98,7 @@ public static class PlayerManagementEndpoints
             FirstName = request.FirstName!.Trim(),
             LastName = request.LastName!.Trim(),
             PreferredFoot = PlayerManagementRules.NormalizePreferredFoot(request.PreferredFoot),
+            Position = PlayerManagementRules.NormalizePosition(request.Position),
             DateOfBirth = request.DateOfBirth,
             Academy = academy,
             IsActive = true,
@@ -115,7 +124,9 @@ public static class PlayerManagementEndpoints
 
     private static async Task<IResult> UpdatePlayerAsync(Guid playerId, UpdatePlayerRequest request, ApplicationDbContext db, HttpContext httpContext)
     {
-        var errors = PlayerManagementRules.ValidateDetails(request.FirstName, request.LastName, request.PreferredFoot, request.DateOfBirth, Today());
+        var errors = WithPositionError(
+            PlayerManagementRules.ValidateDetails(request.FirstName, request.LastName, request.PreferredFoot, request.DateOfBirth, Today()),
+            request.Position);
         if (errors.Count > 0)
         {
             return ValidationFailed(errors);
@@ -136,6 +147,7 @@ public static class PlayerManagementEndpoints
         player.FirstName = request.FirstName!.Trim();
         player.LastName = request.LastName!.Trim();
         player.PreferredFoot = PlayerManagementRules.NormalizePreferredFoot(request.PreferredFoot);
+        player.Position = PlayerManagementRules.NormalizePosition(request.Position);
         player.DateOfBirth = request.DateOfBirth;
 
         await db.SaveChangesAsync();
@@ -208,6 +220,99 @@ public static class PlayerManagementEndpoints
         return Results.Ok(MapPlayer(player));
     }
 
+    // Administrators can reactivate any player; coaches the players of a team they coach.
+    private static async Task<IResult> ReactivatePlayerAsync(Guid playerId, ApplicationDbContext db, HttpContext httpContext)
+    {
+        var player = await LoadPlayerAsync(db, playerId);
+        if (player is null)
+        {
+            return PlayerNotFound();
+        }
+
+        var manager = await ResolveManagerAsync(httpContext, db);
+        if (manager is null || !manager.CanManagePlayer(player))
+        {
+            return Results.Forbid();
+        }
+
+        if (!player.IsActive)
+        {
+            player.Reactivate();
+            await db.SaveChangesAsync();
+        }
+
+        return Results.Ok(MapPlayer(player));
+    }
+
+    // Guardian contact details are personal information (POPIA): only administrators and the
+    // player's own coach may read or change them. Everyone else sees only whether consent is recorded.
+    private static async Task<IResult> GetGuardianAsync(Guid playerId, ApplicationDbContext db, HttpContext httpContext)
+    {
+        var player = await LoadPlayerAsync(db, playerId);
+        if (player is null)
+        {
+            return PlayerNotFound();
+        }
+
+        var manager = await ResolveManagerAsync(httpContext, db);
+        if (manager is null || !manager.CanManagePlayer(player))
+        {
+            return Results.Forbid();
+        }
+
+        return Results.Ok(MapGuardian(player));
+    }
+
+    private static async Task<IResult> SaveGuardianAsync(Guid playerId, SaveGuardianRequest request, ApplicationDbContext db, HttpContext httpContext)
+    {
+        var errors = PlayerManagementRules.ValidateGuardian(
+            request.GuardianName, request.GuardianRelationship, request.GuardianPhone, request.GuardianEmail,
+            request.ConsentGiven, request.ConsentDate, Today());
+        if (errors.Count > 0)
+        {
+            return ValidationFailed(errors);
+        }
+
+        var player = await LoadPlayerAsync(db, playerId);
+        if (player is null)
+        {
+            return PlayerNotFound();
+        }
+
+        var manager = await ResolveManagerAsync(httpContext, db);
+        if (manager is null || !manager.CanManagePlayer(player))
+        {
+            return Results.Forbid();
+        }
+
+        player.GuardianName = Clean(request.GuardianName);
+        player.GuardianRelationship = Clean(request.GuardianRelationship);
+        player.GuardianPhone = Clean(request.GuardianPhone);
+        player.GuardianEmail = Clean(request.GuardianEmail);
+        player.ConsentGiven = request.ConsentGiven;
+        player.ConsentDate = request.ConsentGiven ? request.ConsentDate : null;
+
+        await db.SaveChangesAsync();
+
+        return Results.Ok(MapGuardian(player));
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static object MapGuardian(Player player)
+    {
+        return new
+        {
+            playerId = player.Id,
+            guardianName = player.GuardianName,
+            guardianRelationship = player.GuardianRelationship,
+            guardianPhone = player.GuardianPhone,
+            guardianEmail = player.GuardianEmail,
+            consentGiven = player.ConsentGiven,
+            consentDate = player.ConsentDate,
+        };
+    }
+
     private static Task<Player?> LoadPlayerAsync(ApplicationDbContext db, Guid playerId)
     {
         return db.Players
@@ -239,6 +344,17 @@ public static class PlayerManagementEndpoints
         return coach is null || coach.AcademyId != ourAcademyId ? null : new PlayerManager(false, coach, ourAcademyId.Value);
     }
 
+    private static IReadOnlyDictionary<string, string[]> WithPositionError(IReadOnlyDictionary<string, string[]> errors, string? position)
+    {
+        var positionError = PlayerManagementRules.ValidatePosition(position);
+        if (positionError is null)
+        {
+            return errors;
+        }
+
+        return new Dictionary<string, string[]>(errors) { ["position"] = new[] { positionError } };
+    }
+
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);
 
     private static IResult PlayerNotFound() => Results.NotFound(new { message = "Player was not found." });
@@ -261,6 +377,7 @@ public static class PlayerManagementEndpoints
             firstName = player.FirstName,
             lastName = player.LastName,
             preferredFoot = player.PreferredFoot,
+            position = player.Position,
             dateOfBirth = player.DateOfBirth,
             academyId = player.AcademyId,
             academyName = player.Academy.Name,
@@ -268,6 +385,7 @@ public static class PlayerManagementEndpoints
             teamName = player.Team?.Name,
             isActive = player.IsActive,
             createdAt = player.CreatedAt,
+            consentGiven = player.ConsentGiven,
         };
     }
 
@@ -290,13 +408,23 @@ public static class PlayerManagementEndpoints
         string? PreferredFoot,
         DateOnly? DateOfBirth,
         Guid? AcademyId,
-        Guid? TeamId);
+        Guid? TeamId,
+        string? Position = null);
 
     private sealed record UpdatePlayerRequest(
         string? FirstName,
         string? LastName,
         string? PreferredFoot,
-        DateOnly? DateOfBirth);
+        DateOnly? DateOfBirth,
+        string? Position = null);
 
     private sealed record AssignPlayerTeamRequest(Guid TeamId);
+
+    private sealed record SaveGuardianRequest(
+        string? GuardianName,
+        string? GuardianRelationship,
+        string? GuardianPhone,
+        string? GuardianEmail,
+        bool ConsentGiven,
+        DateOnly? ConsentDate);
 }

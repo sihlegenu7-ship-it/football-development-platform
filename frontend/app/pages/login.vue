@@ -102,7 +102,7 @@ async function handleSubmit() {
 
 .eyebrow {
   margin: 0 0 0.5rem;
-  color: #86efac;
+  color: var(--brand-light);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -136,16 +136,16 @@ h1 {
 }
 
 .auth-form input:focus {
-  outline: 2px solid rgba(34, 197, 94, 0.4);
-  border-color: rgba(134, 239, 172, 0.8);
+  outline: 2px solid rgba(var(--brand-rgb), 0.4);
+  border-color: rgba(var(--brand-light-rgb), 0.8);
 }
 
 button {
   padding: 0.9rem 1rem;
   border: 0;
   border-radius: 0.8rem;
-  background: linear-gradient(135deg, #22c55e, #16a34a);
-  color: #052e16;
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
+  color: var(--brand-ink);
   font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
@@ -169,7 +169,7 @@ button:disabled {
 }
 
 .switch-link a {
-  color: #86efac;
+  color: var(--brand-light);
   text-decoration: none;
 }
 </style>

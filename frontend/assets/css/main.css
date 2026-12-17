@@ -1,6 +1,30 @@
 :root {
+  /* Body text: Outfit. Headings and big numbers: Barlow Condensed, scoreboard-style. */
+  --font-body: 'Outfit Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
+
+  /* Grassroots Football platform colours. An academy's own colour (its brandColour) appears only
+     in that academy's areas, through --academy, set on those elements. */
+  --brand: #22c55e;
+  --brand-strong: #16a34a;
+  --brand-rgb: 34, 197, 94;
+  --brand-light: #86efac;
+  --brand-light-rgb: 134, 239, 172;
+  --brand-pale: #bbf7d0;
+  --brand-ink: #052e16;      /* text on green buttons */
+  --academy: var(--brand);
+  --academy-rgb: var(--brand-rgb);
+
+  /* "Good" states: present, consent given, saved, on track. Kept separate so a different platform
+     colour never changes their meaning. */
+  --ok: #22c55e;
+  --ok-strong: #16a34a;
+  --ok-rgb: 34, 197, 94;
+  --ok-light: #86efac;
+  --ok-pale: #bbf7d0;
+
   color-scheme: dark;
-  font-family: Inter, 'Segoe UI', sans-serif;
+  font-family: var(--font-body);
   line-height: 1.5;
   font-weight: 400;
   background: #020817;
@@ -27,6 +51,62 @@ body {
 
 a {
   color: inherit;
+}
+
+/* Form controls do not inherit the page font by default. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.05;
+}
+
+h1 {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+h2,
+h3 {
+  letter-spacing: 0.03em;
+}
+
+/* Big figures on cards and panels read like a scoreboard. */
+.stat-card strong,
+.progress-title-row strong,
+.avatar,
+.brand-mark {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+/* The club name in the header, kit-lettering style. */
+.brand-text {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.nav-link {
+  font-weight: 500;
+}
+
+.eyebrow {
+  font-family: var(--font-display);
+  letter-spacing: 0.16em;
 }
 
 img {

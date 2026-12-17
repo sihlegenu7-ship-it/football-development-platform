@@ -2,28 +2,28 @@
 import {
   createTrainingSession,
   describeApiError,
-  fetchPlayers,
   fetchTeams,
-  fetchTrainingAttendance,
   fetchTrainingSessions,
-  recordTrainingAttendance,
   updateTrainingSession,
 } from '~/services/apiService';
-import type { AttendanceStatus, TeamSummary, TrainingAttendanceRow, TrainingSessionSummary } from '~/types/api';
+import type { TeamSummary, TrainingSessionSummary } from '~/types/api';
 
 // Mirrors the server-side limits in TrainingManagementRules; the API remains the authority.
 const FOCUS_MAX_LENGTH = 200;
 const NOTES_MAX_LENGTH = 1000;
-const ATTENDANCE_NOTES_MAX_LENGTH = 500;
 const MAX_DURATION_MINUTES = 24 * 60;
-const ATTENDANCE_STATUSES: AttendanceStatus[] = ['Present', 'Absent', 'Excused'];
 
 const { data: sessions, pending, error, refresh } = await useAsyncData('training-sessions', () => fetchTrainingSessions());
 const { data: teams, pending: teamsPending, error: teamsError } = await useAsyncData('training-teams', () => fetchTeams());
-const { data: players, pending: playersPending, error: playersError } = await useAsyncData('training-players', () => fetchPlayers());
 
-const sessionList = computed<TrainingSessionSummary[]>(() => sessions.value ?? []);
-const activeTeams = computed<TeamSummary[]>(() => (teams.value ?? []).filter((team) => team.isActive));
+// The header's section picker narrows sessions, stats and the team list to one age group.
+const { section, teamIdsIn, inSection } = useSection();
+const sectionTeamIds = computed(() => teamIdsIn(teams.value));
+
+const sessionList = computed<TrainingSessionSummary[]>(() =>
+  (sessions.value ?? []).filter((session) => inSection(sectionTeamIds.value, session.teamId)));
+const activeTeams = computed<TeamSummary[]>(() =>
+  (teams.value ?? []).filter((team) => team.isActive && inSection(sectionTeamIds.value, team.id)));
 
 const today = () => new Date().toISOString().slice(0, 10);
 const toDateInput = (value: string) => value.slice(0, 10);
@@ -158,111 +158,6 @@ const submitSession = async () => {
   }
 };
 
-// ---- Attendance recording ----
-const selectedSession = ref<TrainingSessionSummary | null>(null);
-const attendanceRows = ref<TrainingAttendanceRow[]>([]);
-const attendanceLoading = ref(false);
-const attendanceError = ref<string | null>(null);
-const savingPlayerId = ref<string | null>(null);
-const rowErrors = ref<Record<string, string>>({});
-const notesDraft = ref<Record<string, string>>({});
-
-interface RosterEntry {
-  playerId: string;
-  name: string;
-  status: AttendanceStatus | null;
-  historyOnly: boolean;
-}
-
-// Active players currently in the session's team, plus anyone who already has a record
-// (for example after a transfer) so historical attendance stays visible and correctable.
-const roster = computed<RosterEntry[]>(() => {
-  const session = selectedSession.value;
-  if (!session) {
-    return [];
-  }
-
-  const recorded = new Map(attendanceRows.value.map((row) => [row.playerId, row]));
-  const entries: RosterEntry[] = (players.value ?? [])
-    .filter((player) => player.teamId === session.teamId && player.isActive)
-    .map((player) => ({
-      playerId: player.id,
-      name: `${player.firstName} ${player.lastName}`,
-      status: recorded.get(player.id)?.status ?? null,
-      historyOnly: false,
-    }));
-
-  for (const row of attendanceRows.value) {
-    if (!entries.some((entry) => entry.playerId === row.playerId)) {
-      entries.push({ playerId: row.playerId, name: row.playerName, status: row.status, historyOnly: true });
-    }
-  }
-
-  return entries.sort((a, b) => a.name.localeCompare(b.name));
-});
-
-const openAttendance = async (session: TrainingSessionSummary) => {
-  if (selectedSession.value?.id === session.id) {
-    selectedSession.value = null;
-    return;
-  }
-
-  selectedSession.value = session;
-  attendanceRows.value = [];
-  attendanceError.value = null;
-  attendanceLoading.value = true;
-  rowErrors.value = {};
-  notesDraft.value = {};
-
-  try {
-    attendanceRows.value = await fetchTrainingAttendance(session.id);
-    notesDraft.value = Object.fromEntries(attendanceRows.value.map((row) => [row.playerId, row.notes ?? '']));
-  } catch (failure) {
-    attendanceError.value = describeApiError(failure, 'Unable to load attendance for this session.');
-  } finally {
-    attendanceLoading.value = false;
-  }
-};
-
-const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
-  const session = selectedSession.value;
-  if (!session) {
-    return;
-  }
-
-  const notes = (notesDraft.value[entry.playerId] ?? '').trim();
-  if (notes.length > ATTENDANCE_NOTES_MAX_LENGTH) {
-    rowErrors.value[entry.playerId] = `Notes cannot be longer than ${ATTENDANCE_NOTES_MAX_LENGTH} characters.`;
-    return;
-  }
-
-  savingPlayerId.value = entry.playerId;
-  rowErrors.value[entry.playerId] = '';
-
-  try {
-    const record = await recordTrainingAttendance({
-      sessionId: session.id,
-      playerId: entry.playerId,
-      status,
-      notes: notes || null,
-    });
-
-    const existing = attendanceRows.value.find((row) => row.playerId === entry.playerId);
-    if (existing) {
-      existing.status = record.status;
-      existing.notes = record.notes ?? undefined;
-    } else {
-      attendanceRows.value.push({ id: record.id, playerId: entry.playerId, playerName: entry.name, status: record.status, notes: record.notes ?? undefined });
-    }
-
-    await refresh();
-    selectedSession.value = sessionList.value.find((item) => item.id === session.id) ?? session;
-  } catch (failure) {
-    rowErrors.value[entry.playerId] = describeApiError(failure, 'Unable to record attendance.');
-  } finally {
-    savingPlayerId.value = null;
-  }
-};
 </script>
 
 <template>
@@ -275,8 +170,8 @@ const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
     <NuxtLink to="/" class="secondary-action">Back to dashboard</NuxtLink>
   </section>
 
-  <div v-if="pending || teamsPending || playersPending" class="loading">Loading training data...</div>
-  <div v-else-if="error || teamsError || playersError" class="error">Unable to load training data.</div>
+  <div v-if="pending || teamsPending" class="loading">Loading training data...</div>
+  <div v-else-if="error || teamsError" class="error">Unable to load training data.</div>
 
   <template v-else>
     <section class="stats-grid">
@@ -351,7 +246,7 @@ const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
       </div>
 
       <div v-if="sessionList.length" class="session-list">
-        <div v-for="session in sessionList" :key="session.id" class="session-card" :class="{ selected: selectedSession?.id === session.id }">
+        <div v-for="session in sessionList" :key="session.id" class="session-card">
           <div class="session-head">
             <div>
               <strong>{{ session.focus }}</strong>
@@ -376,66 +271,15 @@ const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
             </div>
             <div class="action-cell">
               <button type="button" class="mini-button" @click="startEdit(session)">Edit</button>
-              <button type="button" class="mini-button accent" @click="openAttendance(session)">
-                {{ selectedSession?.id === session.id ? 'Hide attendance' : 'Take attendance' }}
-              </button>
+              <NuxtLink :to="`/attendance/${session.id}`" class="mini-button accent">Take attendance</NuxtLink>
             </div>
           </div>
 
-          <div v-if="selectedSession?.id === session.id" class="attendance-panel">
-            <div v-if="attendanceLoading" class="loading">Loading attendance...</div>
-            <div v-else-if="attendanceError" class="error-box" role="alert">{{ attendanceError }}</div>
-            <div v-else-if="!roster.length" class="empty-state">No active players are assigned to this team yet.</div>
-
-            <table v-else>
-              <thead>
-                <tr>
-                  <th>Player</th>
-                  <th>Status</th>
-                  <th>Notes</th>
-                  <th>Record</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="entry in roster" :key="entry.playerId">
-                  <td>
-                    {{ entry.name }}
-                    <small v-if="entry.historyOnly" class="hint">No longer in this team · history kept</small>
-                  </td>
-                  <td>
-                    <span class="chip" :class="entry.status ? entry.status.toLowerCase() : 'pending'">
-                      {{ entry.status || 'Not recorded' }}
-                    </span>
-                  </td>
-                  <td>
-                    <input v-model="notesDraft[entry.playerId]" type="text" :maxlength="ATTENDANCE_NOTES_MAX_LENGTH" placeholder="Optional note" >
-                  </td>
-                  <td>
-                    <div class="action-cell">
-                      <button
-                        v-for="status in ATTENDANCE_STATUSES"
-                        :key="status"
-                        type="button"
-                        class="mini-button status-button"
-                        :class="{ active: entry.status === status }"
-                        :disabled="savingPlayerId === entry.playerId"
-                        @click="recordStatus(entry, status)"
-                      >
-                        {{ status }}
-                      </button>
-                    </div>
-                    <small v-if="savingPlayerId === entry.playerId" class="hint">Saving...</small>
-                    <div v-if="rowErrors[entry.playerId]" class="error-box" role="alert">{{ rowErrors[entry.playerId] }}</div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
         </div>
       </div>
 
       <div v-else class="empty-state">
-        No training sessions have been created yet.
+        {{ section ? `No training sessions for ${section} yet.` : 'No training sessions have been created yet.' }}
       </div>
     </section>
   </template>
@@ -453,7 +297,7 @@ const recordStatus = async (entry: RosterEntry, status: AttendanceStatus) => {
 
 .eyebrow {
   margin: 0 0 0.65rem;
-  color: #86efac;
+  color: var(--brand-light);
   font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -488,13 +332,13 @@ h1 {
 
 .link-button {
   background: transparent;
-  color: #86efac;
+  color: var(--brand-light);
 }
 
 .primary-button {
   padding: 0.8rem 1.2rem;
-  background: linear-gradient(135deg, #22c55e, #16a34a);
-  color: #052e16;
+  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
+  color: var(--brand-ink);
 }
 
 .mini-button {
@@ -505,8 +349,8 @@ h1 {
 
 .mini-button.accent,
 .mini-button.status-button.active {
-  background: rgba(34, 197, 94, 0.18);
-  color: #bbf7d0;
+  background: rgba(var(--brand-rgb), 0.18);
+  color: var(--brand-pale);
 }
 
 button:disabled {
@@ -634,7 +478,7 @@ textarea::placeholder {
 }
 
 .session-card.selected {
-  border-color: rgba(34, 197, 94, 0.45);
+  border-color: rgba(var(--brand-rgb), 0.45);
 }
 
 .session-head,
@@ -702,8 +546,8 @@ th {
 .chip {
   padding: 0.35rem 0.6rem;
   border-radius: 999px;
-  background: rgba(134, 239, 172, 0.15);
-  color: #86efac;
+  background: rgba(var(--brand-light-rgb), 0.15);
+  color: var(--brand-light);
   font-size: 0.75rem;
   white-space: nowrap;
 }

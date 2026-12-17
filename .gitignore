@@ -53,3 +53,7 @@ Desktop.ini
 logs/
 *.log
 backend/GrassrootsFootball.API/*.db
+
+# Netlify build output
+dist/
+.netlify/
