@@ -8,22 +8,24 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # A disk needs a paid instance; the free plan would lose the database on every restart.
-    plan: starter
+    # FREE PLAN FOR NOW: no disk, so the database is wiped on every restart, redeploy and
+    # sleep (after about 15 idle minutes). Fine for a demo, not for real player data.
+    # For real use, change plan to starter and add back:
+    #   disk:
+    #     name: grassroots-data
+    #     mountPath: /var/data
+    #     sizeGB: 1
+    plan: free
     region: frankfurt
     healthCheckPath: /health
     autoDeploy: false
-    disk:
-      name: grassroots-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
       - key: JwtSettings__SecretKey
         generateValue: true
-      # Needed only for the very first start (no administrator yet). Enter them in the
-      # dashboard when asked, then delete both after you have signed in once.
+      # Creates the first administrator when the database is empty. Enter them in the
+      # dashboard when asked. On the free plan keep both, since every restart starts empty.
       - key: InitialAdministrator__Email
         sync: false
       - key: InitialAdministrator__Password
