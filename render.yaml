@@ -50,7 +50,6 @@ services:
         value: "24"
       - key: NODE_ENV
         value: production
-      # The API's address, e.g. https://grassroots-football-api.onrender.com (shown at the top
-      # of the API service's page once it exists). Enter it when Render asks.
+      # The API's address (shown at the top of the API service's page). Not a secret.
       - key: NUXT_API_INTERNAL_BASE_URL
-        sync: false
+        value: https://grassroots-football-api.onrender.com
